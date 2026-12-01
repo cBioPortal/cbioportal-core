@@ -60,8 +60,8 @@ public final class DaoEmbeddingData {
                         rs.getInt("embedding_definition_id"),
                         rs.getString("sample_id"),
                         rs.getString("patient_id"),
-                        rs.getFloat("x"),
-                        rs.getFloat("y"),
+                        rs.getDouble("x"),
+                        rs.getDouble("y"),
                         rs.getString("custom_attribute"),
                         rs.getInt("study_id")
                 );
