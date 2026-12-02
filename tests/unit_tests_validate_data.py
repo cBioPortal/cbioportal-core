@@ -71,6 +71,27 @@ def temp_inputfolder(file_dict):
         yield str(study_dir)
 
 
+class PortalInfoWithoutAliasesTestCase(unittest.TestCase):
+
+    """Genes are checked when the portal information has no aliases file."""
+
+    def test_missing_aliases_file_checks_genes(self):
+        with open('test_data/api_json_unit_tests/genes.json') as genes_file:
+            genes = genes_file.read()
+        with temp_inputfolder({'genes.json': genes}) as portal_dir:
+            portal = validateData.load_portal_info(
+                portal_dir, logging.getLogger(__name__), offline=True)
+        self.assertIsNotNone(portal.hugo_entrez_map)
+        self.assertEqual({}, portal.alias_entrez_map)
+
+    def test_no_genes_still_skips_gene_checks(self):
+        with temp_inputfolder({'cancer-types.json': '[]'}) as portal_dir:
+            portal = validateData.load_portal_info(
+                portal_dir, logging.getLogger(__name__), offline=True)
+        self.assertIsNone(portal.hugo_entrez_map)
+        self.assertIsNone(portal.alias_entrez_map)
+
+
 class LogBufferTestCase(unittest.TestCase):
 
     """Superclass for testcases that want to capture log records emitted.

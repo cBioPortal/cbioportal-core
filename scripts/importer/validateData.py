@@ -5492,6 +5492,11 @@ def load_portal_info(path, logger, offline=False):
 
     if all(d is None for d in list(portal_dict.values())):
         raise LookupError('No portal information found at {}'.format(path))
+    # Without an aliases file, check genes against the genes alone, as when
+    # reading a portal's API, which has no endpoint for aliases.
+    if portal_dict['genes'] is not None and portal_dict['genesaliases'] is None:
+        logger.info('No gene aliases found; checking gene symbols without aliases')
+        portal_dict['genesaliases'] = {}
     return PortalInstance(portal_info_dict=portal_dict['info'],
                           cancer_type_dict=portal_dict['cancer-types'],
                           hugo_entrez_map=portal_dict['genes'],
