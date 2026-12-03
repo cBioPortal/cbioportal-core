@@ -1,34 +1,8 @@
 /*
  * Copyright (c) 2015 - 2022 Memorial Sloan Kettering Cancer Center.
  *
- * This library is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY, WITHOUT EVEN THE IMPLIED WARRANTY OF MERCHANTABILITY OR FITNESS
- * FOR A PARTICULAR PURPOSE. The software and documentation provided hereunder
- * is on an "as is" basis, and Memorial Sloan Kettering Cancer Center has no
- * obligations to provide maintenance, support, updates, enhancements or
- * modifications. In no event shall Memorial Sloan Kettering Cancer Center be
- * liable to any party for direct, indirect, special, incidental or
- * consequential damages, including lost profits, arising out of the use of this
- * software and its documentation, even if Memorial Sloan Kettering Cancer
- * Center has been advised of the possibility of such damage.
+ * SPDX-License-Identifier: Apache-2.0
  */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
-*/
 
 package org.mskcc.cbio.portal.dao;
 
@@ -74,70 +48,78 @@ public final class DaoMutation {
     private static final String DELETE_ALTERATION_DRIVER_ANNOTATION = "DELETE from alteration_driver_annotation WHERE genetic_profile_id=? and sample_id=?";
     private static final String DELETE_MUTATION = "DELETE from mutation WHERE genetic_profile_id=? and sample_id=?";
 
-    public static int addMutation(ExtendedMutation mutation, boolean newMutationEvent) throws DaoException {
+    public static void addMutation(ExtendedMutation mutation) throws DaoException {
         if (!ClickHouseBulkLoader.isBulkLoad()) {
             throw new DaoException("You have to turn on ClickHouseBulkLoader in order to insert mutations");
-        } else {
-            int result = 1;
-            if (newMutationEvent) {
-                //add event first, as mutation has a Foreign key constraint to the event:
-                result = addMutationEvent(mutation.getEvent())+1;
-            }
-
-            if ((mutation.getDriverFilter() != null
+        }
+        // caller must have already added/committed the associated mutation event, or else an exception is thrown
+        if (mutation.getEvent() == null) {
+            throw new DaoException("attempt to add a mutation without an associated mutation event");
+        }
+        // the very first mutation event record stored will be assigned internal id '1' because of
+        // this function call in ClickHouseAutoIncrement : return counter.incrementAndGet();
+        // So value '0' would indicate an uncommitted/uninitialized mutation event subobject
+        if (mutation.getMutationEventId() <= 0) {
+            String chr = mutation.getChr();
+            Long pos = mutation.getStartPosition();
+            String proteinChange = mutation.getProteinChange();
+            throw new DaoException(String.format(
+                    "Attempt to add a mutation before the associated mutation event has been added. Chr:%s S.Pos:%s Prot.Change:%s",
+                    (chr == null ? "null" : chr),
+                    (pos == null ? "null" : Long.toString(pos)),
+                    (proteinChange == null ? "null" : proteinChange)));
+        }
+        if ((mutation.getDriverFilter() != null
                 && !mutation.getDriverFilter().isEmpty()
                 && !mutation.getDriverFilter().toLowerCase().equals("na"))
                 ||
                 (mutation.getDriverTiersFilter() != null
                 && !mutation.getDriverTiersFilter().isEmpty()
                 && !mutation.getDriverTiersFilter().toLowerCase().equals("na"))) {
-                ClickHouseBulkLoader.getClickHouseBulkLoader("alteration_driver_annotation").insertRecord(
+            ClickHouseBulkLoader.getClickHouseBulkLoader("alteration_driver_annotation").insertRecord(
                     Long.toString(mutation.getMutationEventId()),
                     Integer.toString(mutation.getGeneticProfileId()),
                     Integer.toString(mutation.getSampleId()),
                     mutation.getDriverFilter(),
                     mutation.getDriverFilterAnn(),
                     mutation.getDriverTiersFilter(),
-                    mutation.getDriverTiersFilterAnn()
-                );
-            }
-
-            ClickHouseBulkLoader.getClickHouseBulkLoader("mutation").insertRecord(
-                    Long.toString(mutation.getMutationEventId()),
-                    Integer.toString(mutation.getGeneticProfileId()),
-                    Integer.toString(mutation.getSampleId()),
-                    Long.toString(mutation.getGene().getEntrezGeneId()),
-                    mutation.getSequencingCenter(),
-                    mutation.getSequencer(),
-                    mutation.getMutationStatus(),
-                    mutation.getValidationStatus(),
-                    mutation.getTumorSeqAllele1(),
-                    mutation.getTumorSeqAllele2(),
-                    mutation.getMatchedNormSampleBarcode(),
-                    mutation.getMatchNormSeqAllele1(),
-                    mutation.getMatchNormSeqAllele2(),
-                    mutation.getTumorValidationAllele1(),
-                    mutation.getTumorValidationAllele2(),
-                    mutation.getMatchNormValidationAllele1(),
-                    mutation.getMatchNormValidationAllele2(),
-                    mutation.getVerificationStatus(),
-                    mutation.getSequencingPhase(),
-                    mutation.getSequenceSource(),
-                    mutation.getValidationMethod(),
-                    mutation.getScore(),
-                    mutation.getBamFile(),
-                    (mutation.getTumorAltCount() == null) ? null : Integer.toString(mutation.getTumorAltCount()),
-                    (mutation.getTumorRefCount() == null) ? null : Integer.toString(mutation.getTumorRefCount()),
-                    (mutation.getNormalAltCount() == null) ? null : Integer.toString(mutation.getNormalAltCount()),
-                    (mutation.getNormalRefCount() == null) ? null : Integer.toString(mutation.getNormalRefCount()),
-                    //AminoAcidChange column is not used
-                    null,
-                    mutation.getAnnotationJson());
-            return result;
+                    mutation.getDriverTiersFilterAnn());
         }
+        ClickHouseBulkLoader.getClickHouseBulkLoader("mutation").insertRecord(
+                Long.toString(mutation.getMutationEventId()),
+                Integer.toString(mutation.getGeneticProfileId()),
+                Integer.toString(mutation.getSampleId()),
+                Long.toString(mutation.getGene().getEntrezGeneId()),
+                mutation.getSequencingCenter(),
+                mutation.getSequencer(),
+                mutation.getMutationStatus(),
+                mutation.getValidationStatus(),
+                mutation.getTumorSeqAllele1(),
+                mutation.getTumorSeqAllele2(),
+                mutation.getMatchedNormSampleBarcode(),
+                mutation.getMatchNormSeqAllele1(),
+                mutation.getMatchNormSeqAllele2(),
+                mutation.getTumorValidationAllele1(),
+                mutation.getTumorValidationAllele2(),
+                mutation.getMatchNormValidationAllele1(),
+                mutation.getMatchNormValidationAllele2(),
+                mutation.getVerificationStatus(),
+                mutation.getSequencingPhase(),
+                mutation.getSequenceSource(),
+                mutation.getValidationMethod(),
+                mutation.getScore(),
+                mutation.getBamFile(),
+                (mutation.getTumorAltCount() == null) ? null : Integer.toString(mutation.getTumorAltCount()),
+                (mutation.getTumorRefCount() == null) ? null : Integer.toString(mutation.getTumorRefCount()),
+                (mutation.getNormalAltCount() == null) ? null : Integer.toString(mutation.getNormalAltCount()),
+                (mutation.getNormalRefCount() == null) ? null : Integer.toString(mutation.getNormalRefCount()),
+                //AminoAcidChange column is not used
+                null,
+                mutation.getAnnotationJson());
     }
 
-    public static int addMutationEvent(ExtendedMutation.MutationEvent event) throws DaoException {
+    public static void addMutationEvent(ExtendedMutation.MutationEvent event) throws DaoException {
+        event.setMutationEventId(ClickHouseAutoIncrement.nextId("seq_mutation_event"));
         // use this code if bulk loading
         // write to the temp file maintained by the ClickHouseBulkLoader
         String keyword = MutationKeywordUtils.guessOncotatorMutationKeyword(event.getProteinChange(), event.getMutationType());
@@ -163,7 +145,6 @@ public final class DaoMutation {
                 Integer.toString(event.getProteinPosEnd()),
                 boolToStr(event.isCanonicalTranscript()),
                 keyword==null ? "\\N":(event.getGene().getHugoGeneSymbolAllCaps()+" "+keyword));
-        return 1;
     }
 
     public static void createMutationCountClinicalData(GeneticProfile geneticProfile) throws DaoException {
@@ -648,22 +629,6 @@ public final class DaoMutation {
             JdbcUtil.closeAll(DaoMutation.class, con, pstmt, rs);
         }
         return events;
-    }
-
-    public static long getLargestMutationEventId() throws DaoException {
-        Connection con = null;
-        PreparedStatement pstmt = null;
-        ResultSet rs = null;
-        try {
-            con = JdbcUtil.getDbConnection(DaoMutation.class);
-            pstmt = con.prepareStatement("SELECT max(`mutation_event_id`) FROM `mutation_event`");
-            rs = pstmt.executeQuery();
-            return rs.next() ? rs.getLong(1) : 0;
-        } catch (SQLException e) {
-            throw new DaoException(e);
-        } finally {
-            JdbcUtil.closeAll(DaoMutation.class, con, pstmt, rs);
-        }
     }
 
     private static ExtendedMutation extractMutation(ResultSet rs) throws SQLException, DaoException {

@@ -1,25 +1,8 @@
 /*
  * Copyright (c) 2016 - 2022 The Hyve B.V.
- * This code is licensed under the GNU Affero General Public License (AGPL),
- * version 3, or (at your option) any later version.
+ *
+ * SPDX-License-Identifier: Apache-2.0
  */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
-*/
 
 package org.mskcc.cbio.portal.integrationTest.scripts;
 
@@ -407,7 +390,7 @@ public class TestIntegrationTest extends IntegrationTestBase {
      * @throws JsonParseException
      * 
      */
-    private void loadGenes() throws DaoException, JsonParseException, JsonMappingException, IOException {
+    static void loadGenes() throws DaoException, JsonParseException, JsonMappingException, IOException {
         DaoGeneOptimized daoGene = DaoGeneOptimized.getInstance();
 
         // read the respective genes.json and genesaliases.json files from the system
@@ -453,7 +436,7 @@ public class TestIntegrationTest extends IntegrationTestBase {
      * Loads a gene panel used by this test.
      * 
      */
-    private void loadGenePanel() throws Exception {
+    static void loadGenePanel() throws Exception {
         ImportGenePanel gp = new ImportGenePanel(null);
         gp.setFile(new File("tests/test_data/study_es_0/data_gene_panel_testpanel1.txt"));
         gp.importData();

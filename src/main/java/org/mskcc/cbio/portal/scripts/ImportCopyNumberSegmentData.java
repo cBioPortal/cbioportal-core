@@ -1,34 +1,8 @@
 /*
- * Copyright (c) 2015 Memorial Sloan-Kettering Cancer Center.
+ * Copyright (c) 2015, 2026 Memorial Sloan Kettering Cancer Center.
  *
- * This library is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY, WITHOUT EVEN THE IMPLIED WARRANTY OF MERCHANTABILITY OR FITNESS
- * FOR A PARTICULAR PURPOSE. The software and documentation provided hereunder
- * is on an "as is" basis, and Memorial Sloan-Kettering Cancer Center has no
- * obligations to provide maintenance, support, updates, enhancements or
- * modifications. In no event shall Memorial Sloan-Kettering Cancer Center be
- * liable to any party for direct, indirect, special, incidental or
- * consequential damages, including lost profits, arising out of the use of this
- * software and its documentation, even if Memorial Sloan-Kettering Cancer
- * Center has been advised of the possibility of such damage.
+ * SPDX-License-Identifier: Apache-2.0
  */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
-*/
 
 package org.mskcc.cbio.portal.scripts;
 
@@ -36,6 +10,7 @@ import java.io.*;
 import java.math.BigDecimal;
 import java.util.*;
 import joptsimple.OptionSet;
+import org.mskcc.cbio.portal.dao.ClickHouseAutoIncrement;
 import org.mskcc.cbio.portal.dao.ClickHouseBulkLoader;
 import org.mskcc.cbio.portal.dao.ClickHouseOptimizer;
 import org.mskcc.cbio.portal.dao.DaoCancerStudy;
@@ -50,6 +25,7 @@ import org.mskcc.cbio.portal.model.ReferenceGenome;
 import org.mskcc.cbio.portal.model.Sample;
 import org.mskcc.cbio.portal.util.ConsoleUtil;
 import org.mskcc.cbio.portal.util.FileUtil;
+import org.mskcc.cbio.portal.util.FractionGenomeAlteredCalculator;
 import org.mskcc.cbio.portal.util.ProgressMonitor;
 import org.mskcc.cbio.portal.util.StableIdUtil;
 
@@ -62,18 +38,18 @@ public class ImportCopyNumberSegmentData extends ConsoleRunnable {
     private int entriesSkipped;
     private boolean isIncrementalUpdateMode;
     private Set<Integer> processedSampleIds;
+    private FractionGenomeAlteredCalculator fractionGenomeAlteredCalculator;
 
     private void importData(File file, int cancerStudyId) throws IOException, DaoException {
         FileReader reader = new FileReader(file);
         BufferedReader buf = new BufferedReader(reader);
         try {
             String line = buf.readLine(); // skip header line
-            long segId = DaoCopyNumberSegment.getLargestId();
             processedSampleIds = new HashSet<>();
+            fractionGenomeAlteredCalculator = new FractionGenomeAlteredCalculator();
             while ((line=buf.readLine()) != null) {
                 ProgressMonitor.incrementCurValue();
                 ConsoleUtil.showProgress();
-                
                 String[] strs = line.split("\t");
                 if (strs.length<6) {
                     System.err.println("wrong format: "+line);
@@ -82,7 +58,6 @@ public class ImportCopyNumberSegmentData extends ConsoleRunnable {
                 String chrom = strs[1].trim();
                 //validate in same way as GistitReader:
                 ValidationUtils.validateChromosome(chrom);
-                
                 long start = Double.valueOf(strs[2]).longValue();
                 long end = Double.valueOf(strs[3]).longValue();
                 if (start >= end) {
@@ -90,7 +65,7 @@ public class ImportCopyNumberSegmentData extends ConsoleRunnable {
                     ProgressMonitor.logWarning("Start position of segment is not lower than end position. Skipping this entry.");
                     entriesSkipped++;
                     continue;
-                }            
+                }
                 int numProbes = new BigDecimal((strs[4])).intValue();
                 double segMean = Double.parseDouble(strs[5]);
 
@@ -107,9 +82,9 @@ public class ImportCopyNumberSegmentData extends ConsoleRunnable {
                     }
                 }
                 CopyNumberSegment cns = new CopyNumberSegment(cancerStudyId, s.getInternalId(), chrom, start, end, numProbes, segMean);
-                cns.setSegId(++segId);
                 DaoCopyNumberSegment.addCopyNumberSegment(cns);
                 processedSampleIds.add(s.getInternalId());
+                fractionGenomeAlteredCalculator.addSegment(s.getInternalId(), start, end, segMean);
             }
             if (isIncrementalUpdateMode) {
                 DaoCopyNumberSegment.deleteSegmentDataForSamples(cancerStudyId, processedSampleIds);
@@ -119,11 +94,10 @@ public class ImportCopyNumberSegmentData extends ConsoleRunnable {
             buf.close();
         }
     }
-    
+
     public void run() {
         try {
             String description = "Import 'segment data' files";
-            
             OptionSet options = ConsoleUtil.parseStandardDataAndMetaOptions(args, description, true);
             if (options.has("loadMode") && !"bulkLoad".equalsIgnoreCase((String) options.valueOf("loadMode"))) {
                 throw new UnsupportedOperationException("This loader supports bulkLoad load mode only, but "
@@ -133,21 +107,18 @@ public class ImportCopyNumberSegmentData extends ConsoleRunnable {
             String dataFile = (String) options.valueOf("data");
             File descriptorFile = new File((String) options.valueOf("meta"));
             isIncrementalUpdateMode = options.has("overwrite-existing");
-        
             Properties properties = new Properties();
             properties.load(new FileInputStream(descriptorFile));
-            
             ProgressMonitor.setCurrentMessage("Reading data from:  " + dataFile);
-            
             CancerStudy cancerStudy = getCancerStudy(properties);
-            
             if (!isIncrementalUpdateMode && segmentDataExistsForCancerStudy(cancerStudy)) {
                  throw new IllegalArgumentException("Seg data for cancer study " + cancerStudy.getCancerStudyStableId() + " has already been imported: " + dataFile);
             }
             ClickHouseBulkLoader.bulkLoadOn();
             importCopyNumberSegmentFileMetadata(cancerStudy, properties);
             importCopyNumberSegmentFileData(cancerStudy, dataFile);
-            DaoCopyNumberSegment.createFractionGenomeAlteredClinicalData(cancerStudy.getInternalId(), processedSampleIds, isIncrementalUpdateMode);
+            DaoCopyNumberSegment.createFractionGenomeAlteredClinicalData(cancerStudy.getInternalId(),
+                    fractionGenomeAlteredCalculator.getFractionGenomeAltered(), isIncrementalUpdateMode);
             ClickHouseOptimizer.optimizeTables("clinical_sample", "clinical_patient");
             ClickHouseBulkLoader.bulkLoadOff();
         } catch (RuntimeException e) {
@@ -178,10 +149,10 @@ public class ImportCopyNumberSegmentData extends ConsoleRunnable {
             referenceGenome = ReferenceGenome.HOMO_SAPIENS_DEFAULT_GENOME_NAME;
         }
         if (!referenceGenomeId.equalsIgnoreCase(referenceGenome)) {
-            ProgressMonitor.setCurrentMessage(" Genome Build Name does not match, expecting " 
+            ProgressMonitor.setCurrentMessage(" Genome Build Name does not match, expecting "
                     + cancerStudy.getReferenceGenome());
         }
-        copyNumSegFile.referenceGenomeId = getRefGenId(referenceGenomeId); 
+        copyNumSegFile.referenceGenomeId = getRefGenId(referenceGenomeId);
         copyNumSegFile.description = properties.getProperty("description").trim();
         copyNumSegFile.filename = properties.getProperty("data_filename").trim();
         CopyNumberSegmentFile storedCopyNumSegFile = DaoCopyNumberSegmentFile.getCopyNumberSegmentFile(cancerStudy.getInternalId());

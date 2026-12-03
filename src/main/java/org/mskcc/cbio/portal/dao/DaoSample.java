@@ -1,34 +1,8 @@
 /*
  * Copyright (c) 2015 Memorial Sloan-Kettering Cancer Center.
  *
- * This library is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY, WITHOUT EVEN THE IMPLIED WARRANTY OF MERCHANTABILITY OR FITNESS
- * FOR A PARTICULAR PURPOSE. The software and documentation provided hereunder
- * is on an "as is" basis, and Memorial Sloan-Kettering Cancer Center has no
- * obligations to provide maintenance, support, updates, enhancements or
- * modifications. In no event shall Memorial Sloan-Kettering Cancer Center be
- * liable to any party for direct, indirect, special, incidental or
- * consequential damages, including lost profits, arising out of the use of this
- * software and its documentation, even if Memorial Sloan-Kettering Cancer
- * Center has been advised of the possibility of such damage.
+ * SPDX-License-Identifier: Apache-2.0
  */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
-*/
 
 package org.mskcc.cbio.portal.dao;
 
@@ -131,6 +105,51 @@ public class DaoSample {
             System.err.println("Something is wrong: there are two samples of "+sample.getStableId()+" in the same study.");
         }
         samples.put(sample.getStableId(), sample);
+    }
+
+    /** Evict deleted rows without rereading samples from a potentially stale replica. */
+    static void removeSamplesFromCache(int cancerStudyId, Collection<Integer> sampleIds) {
+        Set<String> missingStableIds = new HashSet<>();
+        for (int sampleId : sampleIds) {
+            Sample sample = byInternalId.remove(sampleId);
+            if (sample == null) {
+                continue;
+            }
+            Map<String, Sample> patientSamples = byInternalPatientAndStableSampleId.get(sample.getInternalPatientId());
+            if (patientSamples != null) {
+                patientSamples.remove(sample.getStableId(), sample);
+                if (patientSamples.isEmpty()) {
+                    byInternalPatientAndStableSampleId.remove(sample.getInternalPatientId());
+                }
+            }
+            Map<String, Sample> studySamples = byCancerStudyIdAndStableSampleId.get(cancerStudyId);
+            if (studySamples != null) {
+                studySamples.remove(sample.getStableId(), sample);
+                if (studySamples.isEmpty()) {
+                    byCancerStudyIdAndStableSampleId.remove(cancerStudyId);
+                }
+            }
+            if (byStableId.remove(sample.getStableId(), sample)) {
+                missingStableIds.add(sample.getStableId());
+            }
+        }
+        // Stable sample IDs can be shared by studies. Restore survivors in one pass.
+        if (!missingStableIds.isEmpty()) {
+            for (Sample remaining : byInternalId.values()) {
+                if (missingStableIds.remove(remaining.getStableId())) {
+                    byStableId.put(remaining.getStableId(), remaining);
+                }
+                if (missingStableIds.isEmpty()) {
+                    break;
+                }
+            }
+        }
+    }
+
+    static void removeStudyFromCache(int cancerStudyId) {
+        List<Integer> sampleIds = getSamplesByCancerStudy(cancerStudyId).stream()
+            .map(Sample::getInternalId).collect(Collectors.toList());
+        removeSamplesFromCache(cancerStudyId, sampleIds);
     }
 
     private static final String SAMPLE_SEQUENCE = "seq_sample";
@@ -305,10 +324,10 @@ public class DaoSample {
         ClickHouseBulkDeleter.getBulkDeleter("copy_number_seg", "sample_id").addIds(internalSampleIds);
         ClickHouseBulkDeleter.getBulkDeleter("allele_specific_copy_number", "sample_id").addIds(internalSampleIds);
         ClickHouseBulkDeleter.getBulkDeleter("clinical_sample", "internal_id").addIds(internalSampleIds);
-        ClickHouseBulkDeleter.getBulkDeleter("resource_sample", "internal_id").addIds(internalSampleIds);
+        DaoResourceData.deleteResourceDataForSamples(internalStudyId, sampleStableIds);
         ClickHouseBulkDeleter.getBulkDeleter("sample", "internal_id").addIds(internalSampleIds);
         ClickHouseBulkDeleter.flushAll();
-        clearCache();
+        removeSamplesFromCache(internalStudyId, internalSampleIds);
         DaoCancerStudy.purgeUnreferencedRecordsAfterDeletionOfStudy();
         log.info("Removing {} samples from study with internal id={} done.", sampleStableIds, internalStudyId);
     }

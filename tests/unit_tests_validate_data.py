@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 
-"""
-Copyright (c) 2016 The Hyve B.V.
-This code is licensed under the GNU Affero General Public License (AGPL),
-version 3, or (at your option) any later version.
-"""
+#
+# Copyright (c) 2016 The Hyve B.V.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
 
 import unittest
 from unittest.mock import Mock
@@ -69,6 +69,27 @@ def temp_inputfolder(file_dict):
             with (study_dir / filename).open('w', encoding='utf-8') as f:
                 f.write(contents)
         yield str(study_dir)
+
+
+class PortalInfoWithoutAliasesTestCase(unittest.TestCase):
+
+    """Genes are checked when the portal information has no aliases file."""
+
+    def test_missing_aliases_file_checks_genes(self):
+        with open('test_data/api_json_unit_tests/genes.json') as genes_file:
+            genes = genes_file.read()
+        with temp_inputfolder({'genes.json': genes}) as portal_dir:
+            portal = validateData.load_portal_info(
+                portal_dir, logging.getLogger(__name__), offline=True)
+        self.assertIsNotNone(portal.hugo_entrez_map)
+        self.assertEqual({}, portal.alias_entrez_map)
+
+    def test_no_genes_still_skips_gene_checks(self):
+        with temp_inputfolder({'cancer-types.json': '[]'}) as portal_dir:
+            portal = validateData.load_portal_info(
+                portal_dir, logging.getLogger(__name__), offline=True)
+        self.assertIsNone(portal.hugo_entrez_map)
+        self.assertIsNone(portal.alias_entrez_map)
 
 
 class LogBufferTestCase(unittest.TestCase):
@@ -239,6 +260,76 @@ class UniqueColumnTestCase(PostClinicalDataFileTestCase):
         UniqueColumnTestCase.DummyFeaturewiseFileValidator.UNIQUE_COLUMNS = ['name']
         record_list = self.validate('data_unique_column_test.txt', UniqueColumnTestCase.DummyFeaturewiseFileValidator)
         self.assertEqual(1, len(record_list))
+
+class UniqueColumnRegressionTestCase(LogBufferTestCase):
+    """Uniqueness uses raw cells and must not suppress downstream checks."""
+
+    def test_multiple_unique_columns_preserve_diagnostics_and_check_every_row(self):
+        class TrackingValidator(validateData.Validator):
+            REQUIRED_HEADERS = ['id', 'name']
+            UNIQUE_COLUMNS = ['id', 'name', 'absent']
+            ALLOW_BLANKS = True
+
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.checked_rows = []
+
+            def checkLine(self, data):
+                super().checkLine(data)
+                self.checked_rows.append(data)
+
+        rows = ['a\tx', 'b\ty', 'a\tx', 'a\tz', ' a\t x', '\t', '\ty', 'c\t', 'd\t']
+        self.logger.setLevel(logging.WARNING)
+        contents = 'id\tname\n' + '\n'.join(rows) + '\n'
+        with temp_inputfolder({'data.txt': contents}) as study_dir:
+            validator = TrackingValidator(study_dir, {'data_filename': 'data.txt'},
+                                          None, self.logger, False, False)
+            validator.validate()
+        records = self.get_log_records()
+        self.assertTrue(validator.fileCouldBeParsed)
+        self.assertEqual([row.split('\t') for row in rows if row != '\t'],
+                         validator.checked_rows)
+        self.assertEqual([
+            'Cell value `a` in column `id` is not unique.',
+            'Cell value `x` in column `name` is not unique.',
+            'Cell value `a` in column `id` is not unique.',
+            'Blank line',
+            'Cell value `y` in column `name` is not unique.',
+            'Cell value `` in column `name` is not unique.',
+        ], [record.getMessage() for record in records])
+
+    def test_generic_assay_duplicate_keeps_first_line_and_value_diagnostics(self):
+        self.logger.setLevel(logging.WARNING)
+        contents = ('ENTITY_STABLE_ID\tNAME\tSAMPLE\n'
+                    'probe1\tone\t0.5\n'
+                    'probe2\ttwo\tbad\n'
+                    'probe1\tone\tbad\n'
+                    'probe1\tone\tNaN\n'
+                    'probe3\tthree\tinf\n')
+        with temp_inputfolder({'data.txt': contents}) as study_dir:
+            validator = validateData.GenericAssayContinuousValidator(
+                study_dir, {'data_filename': 'data.txt',
+                            'generic_entity_meta_properties': 'NAME'},
+                None, self.logger, False, False)
+            validator.validate()
+        records = self.get_log_records()
+        self.assertTrue(validator.fileCouldBeParsed)
+        self.assertEqual([
+            ('ERROR', 'Value cannot be interpreted as a floating point number '
+             'and is not valid value.', 3, 3, 'bad'),
+            ('ERROR', 'Cell value `probe1` in column `ENTITY_STABLE_ID` is not unique.',
+             None, None, None),
+            ('WARNING', 'Duplicate line for a previously listed feature/gene, '
+             'this line will be ignored.', 4, None, 'probe1 (already defined on line 2)'),
+            ('ERROR', 'Cell value `probe1` in column `ENTITY_STABLE_ID` is not unique.',
+             None, None, None),
+            ('WARNING', 'Duplicate line for a previously listed feature/gene, '
+             'this line will be ignored.', 5, None, 'probe1 (already defined on line 2)'),
+            ('ERROR', 'Value is infinite and, therefore, not a valid value.', 6, 3, 'inf'),
+        ], [(r.levelname, r.getMessage(), getattr(r, 'line_number', None),
+             getattr(r, 'column_number', None), getattr(r, 'cause', None))
+            for r in records])
+
 
 class ClinicalColumnDefsTestCase(PostClinicalDataFileTestCase):
 
@@ -2876,22 +2967,80 @@ class ResourceDefinitionWiseTestCase(PostClinicalDataFileTestCase):
         self.assertIn('Missing RESOURCE_ID', record.getMessage())
 
     def test_resource_definition_custom_metadata(self):
+        """CUSTOM_METADATA is rejected both for invalid JSON and for valid JSON that is not a
+        contract the portal can read."""
         self.logger.setLevel(logging.ERROR)
         record_list = self.validate('data_resource_definition_invalid_custom_metadata.txt',
                             validateData.ResourceDefinitionValidator)
-        self.assertEqual(3, len(record_list))
-        record = record_list.pop()
-        self.assertEqual(logging.ERROR, record.levelno)
-        self.assertIn('Invalid JSON in CUSTOM_METADATA column', record.getMessage())
-        self.assertEqual(record.cause, '["item1", "item2",]')
-        record = record_list.pop()
-        self.assertEqual(logging.ERROR, record.levelno)
-        self.assertIn('Invalid JSON in CUSTOM_METADATA column', record.getMessage())
-        self.assertEqual(record.cause, '{key: "value"}')
-        record = record_list.pop()
-        self.assertEqual(logging.ERROR, record.levelno)
-        self.assertIn('Invalid JSON in CUSTOM_METADATA column', record.getMessage())
-        self.assertEqual(record.cause, '{"key": "value", "number": 123,}')
+
+        self.assertEqual(7, len(record_list))
+        self.assertTrue(all(r.levelno == logging.ERROR for r in record_list))
+
+        malformed_json = [r.cause for r in record_list
+                          if 'Invalid JSON in CUSTOM_METADATA column' in r.getMessage()]
+        self.assertEqual(
+            ['{"key": "value", "number": 123,}', '{key: "value"}', '["item1", "item2",]'],
+            malformed_json)
+
+        # Valid JSON that carries no contract is reported too: the portal ignores it without
+        # logging, so validation is the only place a curator finds out.
+        not_a_contract = [r.getMessage() for r in record_list
+                          if 'Invalid JSON in CUSTOM_METADATA column' not in r.getMessage()]
+        self.assertEqual(4, len(not_a_contract))
+        self.assertEqual(
+            3, sum("has no 'fields' key" in m for m in not_a_contract))
+        self.assertEqual(
+            1, sum('must be a JSON object' in m for m in not_a_contract))
+
+    def test_custom_metadata_contract_shape_errors(self):
+        """A contract the portal cannot read is an error: it would fall back to "no contract"
+        and the curator would never hear about it."""
+        self.logger.setLevel(logging.ERROR)
+        record_list = self.validate('data_resource_definition_contract_shapes.txt',
+                            validateData.ResourceDefinitionValidator)
+
+        self.assertTrue(all(r.levelno == logging.ERROR for r in record_list))
+        messages = [r.getMessage() for r in record_list]
+        self.assertEqual(1, sum("has no 'fields' key" in m for m in messages))
+        self.assertEqual(1, sum("'fields' must be a list" in m for m in messages))
+        self.assertEqual(1, sum('field entry must be a JSON object' in m for m in messages))
+        self.assertEqual(1, sum("field entry has no 'key'" in m for m in messages))
+        self.assertEqual(1, sum('CUSTOM_METADATA must be a JSON object' in m for m in messages))
+
+        # The well-formed contract on line 2 produces nothing.
+        self.assertNotIn(2, [r.line_number for r in record_list])
+
+    def test_a_misdeclared_field_fails_validation(self):
+        """The contract format is closed, so a field the portal cannot act on blocks the import.
+
+        Accepting these would let a curator declare a type, a flag or a key that has no effect:
+        the portal falls back to its own defaults and logs nothing.
+        """
+        self.logger.setLevel(logging.ERROR)
+        record_list = self.validate('data_resource_definition_contract_shapes.txt',
+                            validateData.ResourceDefinitionValidator)
+
+        messages = [r.getMessage() for r in record_list]
+        self.assertTrue(all(r.levelno == logging.ERROR for r in record_list))
+        self.assertEqual(1, sum("field 'type' must be one of" in m for m in messages))
+        self.assertEqual(1, sum("field 'filterable' must be true or false" in m for m in messages))
+        self.assertEqual(1, sum('not part of the contract format' in m for m in messages))
+
+        # Each one names the offending field so a curator can find it.
+        field_errors = [r for r in record_list
+                        if 'must be one of' in r.getMessage()
+                        or 'must be true or false' in r.getMessage()
+                        or 'not part of the contract format' in r.getMessage()]
+        self.assertEqual(3, len(field_errors))
+        self.assertTrue(all('stain' in r.cause for r in field_errors))
+
+    def test_no_warnings_remain_for_a_misdeclared_contract(self):
+        """Every contract defect is an error now; nothing is downgraded to advice."""
+        self.logger.setLevel(logging.WARNING)
+        record_list = self.validate('data_resource_definition_contract_shapes.txt',
+                            validateData.ResourceDefinitionValidator)
+
+        self.assertEqual([], [r for r in record_list if r.levelno == logging.WARNING])
 
 class ResourceWiseTestCase(PostClinicalDataFileTestCase):
     def test_resource_is_not_url(self):
@@ -2906,6 +3055,106 @@ class ResourceWiseTestCase(PostClinicalDataFileTestCase):
         self.assertEqual(logging.ERROR, record.levelno)
         self.assertIn('not an url', record.getMessage())
         # reset RESOURCE_DEFINITION_DICTIONARY
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {}
+
+    def test_resource_metadata_must_be_a_json_object(self):
+        """METADATA carries the per-item fields the resource table filters on, so the portal
+        treats it as a key-value map. Arrays, scalars and malformed JSON are rejected; an empty
+        value or NA is fine, since the column is optional."""
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {'PATHOLOGY_SLIDE': ['SAMPLE']}
+        self.logger.setLevel(logging.ERROR)
+        record_list = self.validate('data_resource_sample_metadata.txt',
+                            validateData.ResourceValidator)
+
+        self.assertEqual(3, len(record_list))
+        self.assertTrue(all(r.levelno == logging.ERROR for r in record_list))
+
+        by_line = {r.line_number: r.getMessage() for r in record_list}
+        self.assertIn('METADATA must be a JSON object', by_line[5])   # an array
+        self.assertIn('METADATA must be a JSON object', by_line[6])   # a scalar
+        self.assertIn('METADATA value is not valid JSON', by_line[7])
+
+        # Lines 2-4: a well-formed object, an empty value and NA all pass.
+        self.assertEqual(set(), {2, 3, 4} & set(by_line))
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {}
+
+
+    def test_metadata_keys_must_be_declared_when_a_contract_exists(self):
+        """A key the contract omits would be imported and never shown, so it is an error."""
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {'PATHOLOGY_SLIDE': ['SAMPLE']}
+        validateData.RESOURCE_CONTRACT_KEYS = {'PATHOLOGY_SLIDE': {'stain'}}
+        self.logger.setLevel(logging.ERROR)
+        record_list = self.validate('data_resource_sample_undeclared_keys.txt',
+                            validateData.ResourceValidator)
+
+        self.assertEqual(1, len(record_list))
+        record = record_list.pop()
+        self.assertEqual(logging.ERROR, record.levelno)
+        self.assertIn('does not declare in CUSTOM_METADATA', record.getMessage())
+        # One message for the file, naming every undeclared key -- not one per row.
+        self.assertEqual('magnification, slide_id', record.cause)
+        validateData.RESOURCE_CONTRACT_KEYS = {}
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {}
+
+    def test_metadata_keys_are_not_checked_without_a_contract(self):
+        """No contract means the portal still builds columns from the data, so nothing is lost."""
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {'PATHOLOGY_SLIDE': ['SAMPLE']}
+        validateData.RESOURCE_CONTRACT_KEYS = {}
+        self.logger.setLevel(logging.ERROR)
+
+        self.assertEqual([], self.validate('data_resource_sample_undeclared_keys.txt',
+                                           validateData.ResourceValidator))
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {}
+
+    def test_an_unreadable_contract_declares_nothing_rather_than_declaring_no_keys(self):
+        """A contract the portal cannot read is reported on its own and leaves the data alone.
+
+        The portal falls back to deriving columns from the data, so the file's keys are not
+        undeclared -- telling a curator to remove them points at the wrong file.
+        """
+        self.assertIsNone(
+            validateData.ResourceDefinitionValidator.declaredKeys({'version': 1, 'field': []}))
+        self.assertIsNone(
+            validateData.ResourceDefinitionValidator.declaredKeys({'fields': {'key': 'stain'}}))
+        self.assertIsNone(validateData.ResourceDefinitionValidator.declaredKeys([]))
+        self.assertEqual(
+            {'stain'},
+            validateData.ResourceDefinitionValidator.declaredKeys(
+                {'version': 1, 'fields': [{'key': 'stain'}]}))
+
+    def test_contract_is_filed_under_the_resource_id_whatever_the_column_order(self):
+        """CUSTOM_METADATA may precede RESOURCE_ID: REQUIRE_COLUMN_ORDER is False.
+
+        Filing the contract from inside the per-column loop stores it under '', because
+        resource_id is only assigned when the loop reaches the RESOURCE_ID column. Every later
+        lookup is by resource id, so the undeclared-key check never runs.
+        """
+        self.logger.setLevel(logging.ERROR)
+        # validate_study lifts the validator's resource_contract_keys onto the module global, so
+        # the validator itself is what has to be inspected here.
+        validator = validateData.ResourceDefinitionValidator(
+            'test_data',
+            {'data_filename': 'data_resource_definition_contract_column_order.txt'},
+            PORTAL_INSTANCE, self.logger, False, False)
+        validator.validate()
+
+        self.assertEqual([], self.get_log_records())
+        self.assertEqual({'PATHOLOGY_SLIDE': {'stain'}}, validator.resource_contract_keys)
+        self.assertNotIn('', validator.resource_contract_keys)
+
+    def test_declared_key_that_no_row_carries_is_a_warning(self):
+        validateData.RESOURCE_DEFINITION_DICTIONARY = {'PATHOLOGY_SLIDE': ['SAMPLE']}
+        validateData.RESOURCE_CONTRACT_KEYS = {
+            'PATHOLOGY_SLIDE': {'stain', 'magnification', 'slide_id', 'scanner'}}
+        self.logger.setLevel(logging.WARNING)
+        record_list = self.validate('data_resource_sample_undeclared_keys.txt',
+                            validateData.ResourceValidator)
+
+        warnings = [r for r in record_list if r.levelno == logging.WARNING]
+        self.assertEqual(1, len(warnings))
+        self.assertIn('no row carries', warnings[0].getMessage())
+        self.assertEqual('scanner', warnings[0].cause)
+        validateData.RESOURCE_CONTRACT_KEYS = {}
         validateData.RESOURCE_DEFINITION_DICTIONARY = {}
 
     # sample resources tests

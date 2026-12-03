@@ -1,25 +1,8 @@
 /*
- * Copyright (c) 2017 - 2022 The Hyve B.V.
- * This code is licensed under the GNU Affero General Public License (AGPL),
- * version 3, or (at your option) any later version.
+ * Copyright (c) 2017 - 2026 The Hyve B.V.
+ *
+ * SPDX-License-Identifier: Apache-2.0
  */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
-*/
 
 package org.mskcc.cbio.portal.dao;
 
@@ -28,6 +11,8 @@ import java.util.*;
 import org.mskcc.cbio.portal.model.StructuralVariant;
 
 public class DaoStructuralVariant {
+
+    private static final String STRUCTURAL_VARIANT_SEQUENCE = "seq_structural_variant";
 
     private DaoStructuralVariant() {
     }
@@ -85,8 +70,9 @@ public class DaoStructuralVariant {
         bl.setFieldNames(fieldNames);
 
         // write to the temp file maintained by the ClickHouseBulkLoader
+        Long assignedSvInternalIdentifier = ClickHouseAutoIncrement.nextId(STRUCTURAL_VARIANT_SEQUENCE);
         bl.insertRecord(
-            Long.toString(structuralVariant.getInternalId()),
+            Long.toString(assignedSvInternalIdentifier),
             Integer.toString(structuralVariant.getGeneticProfileId()),
             Integer.toString(structuralVariant.getSampleIdInternal()),
             structuralVariant.getSite1EntrezGeneId() == null ? null : Long.toString(structuralVariant.getSite1EntrezGeneId()),
@@ -136,7 +122,7 @@ public class DaoStructuralVariant {
             && !structuralVariant.getDriverTiersFilter().isEmpty()
             && !structuralVariant.getDriverTiersFilter().toLowerCase().equals("na"))) {
             ClickHouseBulkLoader.getClickHouseBulkLoader("alteration_driver_annotation").insertRecord(
-                Long.toString(structuralVariant.getInternalId()),
+                Long.toString(assignedSvInternalIdentifier),
                 Integer.toString(structuralVariant.getGeneticProfileId()),
                 Integer.toString(structuralVariant.getSampleIdInternal()),
                 structuralVariant.getDriverFilter(),
@@ -176,22 +162,6 @@ public class DaoStructuralVariant {
             throw new DaoException(e);
         } finally {
             JdbcUtil.closeAll(DaoGene.class, con, pstmt, rs);
-        }
-    }
-
-    public static long getLargestInternalId() throws DaoException {
-        Connection con = null;
-        PreparedStatement pstmt = null;
-        ResultSet rs = null;
-        try {
-            con = JdbcUtil.getDbConnection(DaoMutation.class);
-            pstmt = con.prepareStatement("SELECT max(`internal_id`) FROM `structural_variant`");
-            rs = pstmt.executeQuery();
-            return rs.next() ? rs.getLong(1) : 0;
-        } catch (SQLException e) {
-            throw new DaoException(e);
-        } finally {
-            JdbcUtil.closeAll(DaoMutation.class, con, pstmt, rs);
         }
     }
 

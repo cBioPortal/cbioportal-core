@@ -1,34 +1,8 @@
 /*
  * Copyright (c) 2015 Memorial Sloan-Kettering Cancer Center.
  *
- * This library is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY, WITHOUT EVEN THE IMPLIED WARRANTY OF MERCHANTABILITY OR FITNESS
- * FOR A PARTICULAR PURPOSE. The software and documentation provided hereunder
- * is on an "as is" basis, and Memorial Sloan-Kettering Cancer Center has no
- * obligations to provide maintenance, support, updates, enhancements or
- * modifications. In no event shall Memorial Sloan-Kettering Cancer Center be
- * liable to any party for direct, indirect, special, incidental or
- * consequential damages, including lost profits, arising out of the use of this
- * software and its documentation, even if Memorial Sloan-Kettering Cancer
- * Center has been advised of the possibility of such damage.
+ * SPDX-License-Identifier: Apache-2.0
  */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
-*/
 
 package org.mskcc.cbio.portal.dao;
 
@@ -109,6 +83,34 @@ public class DaoPatient {
         if (!byCancerIdAndStablePatientId.containsKey(cancerStudyId, patient.getStableId())) {
             byCancerIdAndStablePatientId.put(cancerStudyId, patient.getStableId(), patient);
         }
+    }
+
+    /** Evict only deleted patients, preserving other rows written by this import. */
+    static void removePatientsFromCache(Collection<Integer> patientIds) {
+        for (int patientId : patientIds) {
+            Patient patient = byInternalId.remove(patientId);
+            if (patient == null) {
+                continue;
+            }
+            int studyId = patient.getCancerStudy().getInternalId();
+            byCancerIdAndStablePatientId.removeMultiKey(studyId, patient.getStableId());
+            Set<Patient> patients = byInternalCancerStudyId.get(studyId);
+            if (patients != null) {
+                patients.remove(patient);
+                if (patients.isEmpty()) {
+                    // Remove only the empty patient-cache entry, not the cancer study.
+                    byInternalCancerStudyId.remove(studyId);
+                }
+            }
+        }
+    }
+
+    static void removeStudyFromCache(int cancerStudyId) {
+        Set<Patient> patients = byInternalCancerStudyId.get(cancerStudyId);
+        if (patients != null) {
+            removePatientsFromCache(patients.stream().map(Patient::getInternalId).collect(Collectors.toList()));
+        }
+        byInternalCancerStudyId.remove(cancerStudyId);
     }
 
     private static final String PATIENT_SEQUENCE = "seq_patient";
@@ -258,7 +260,7 @@ public class DaoPatient {
             ClickHouseBulkDeleter.getBulkDeleter("clinical_event_data", "clinical_event_id").addIds(clinicalEventIds);
             ClickHouseBulkDeleter.getBulkDeleter("clinical_event", "clinical_event_id").addIds(clinicalEventIds);
             ClickHouseBulkDeleter.getBulkDeleter("clinical_patient", "internal_id").addIds(internalPatientIds);
-            ClickHouseBulkDeleter.getBulkDeleter("resource_patient", "internal_id").addIds(internalPatientIds);
+            DaoResourceData.deleteResourceDataForPatients(internalStudyId, patientStableIds);
             ClickHouseBulkDeleter.getBulkDeleter("patient", "internal_id").addIds(internalPatientIds);
             ClickHouseBulkDeleter.flushAll();
         }
@@ -271,7 +273,7 @@ public class DaoPatient {
         finally {
             JdbcUtil.closeAll(DaoPatient.class, con, null, null);
         }
-        clearCache();
+        removePatientsFromCache(internalPatientIds);
         log.info("Removing {} patients from study with internal id={} done.", patientStableIds, internalStudyId);
     }
 

@@ -1,33 +1,7 @@
 /*
  * Copyright (c) 2026 Memorial Sloan Kettering Cancer Center.
  *
- * This library is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY, WITHOUT EVEN THE IMPLIED WARRANTY OF MERCHANTABILITY OR FITNESS
- * FOR A PARTICULAR PURPOSE. The software and documentation provided hereunder
- * is on an "as is" basis, and Memorial Sloan Kettering Cancer Center has no
- * obligations to provide maintenance, support, updates, enhancements or
- * modifications. In no event shall Memorial Sloan Kettering Cancer Center be
- * liable to any party for direct, indirect, special, incidental or
- * consequential damages, including lost profits, arising out of the use of this
- * software and its documentation, even if Memorial Sloan Kettering Cancer
- * Center has been advised of the possibility of such damage.
- */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 package org.mskcc.cbio.portal.dao;
@@ -63,6 +37,8 @@ import org.slf4j.LoggerFactory;
 public class ClickHouseBulkDeleter {
 
     private boolean flushed; // once flushed, any particular deleter instance cannot not be flushed again
+    private boolean stagingCreationAttempted = false;
+    private boolean deleteIssued = false; // the DELETE was sent (it may be running even if the call failed)
     private final Set<Long> pendingIds = new HashSet<>();
     private final String idColumn;
     private final String stagingTable;
@@ -73,14 +49,12 @@ public class ClickHouseBulkDeleter {
 
     private static final Integer DEFAULT_CREATE_STAGING_TABLE_MAX_RETRY_SECONDS = 2 * 60;
     private static final Integer DEFAULT_POPULATE_STAGING_TABLE_MAX_RETRY_SECONDS = 3 * 60;
-    private static final Integer DEFAULT_CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS = 7 * 60;
-    private static final Integer DEFAULT_CONFIRM_DELETE_METADATA_MAX_RETRY_SECONDS = 2 * 60;
+    private static final Integer DEFAULT_CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS = 30 * 60;
     private static final Integer DEFAULT_RETRY_CYCLE_PERIOD_SECONDS = 10;
     private static final Integer DEFAULT_RETRY_CYCLE_MAX_EXCEPTION_COUNT = 6;
     private static final Integer CREATE_STAGING_TABLE_MAX_RETRY_SECONDS;
     private static final Integer POPULATE_STAGING_TABLE_MAX_RETRY_SECONDS;
     private static final Integer CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS;
-    private static final Integer CONFIRM_DELETE_METADATA_MAX_RETRY_SECONDS;
     private static final Integer RETRY_CYCLE_PERIOD_SECONDS;
     private static final Integer RETRY_CYCLE_MAX_EXCEPTION_COUNT;
 
@@ -94,9 +68,6 @@ public class ClickHouseBulkDeleter {
         CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS = GlobalProperties.parseIntegerProperty(
                 "bulkdeleter.confirm_delete_data.max_retry_seconds",
                 DEFAULT_CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS);
-        CONFIRM_DELETE_METADATA_MAX_RETRY_SECONDS = GlobalProperties.parseIntegerProperty(
-                "bulkdeleter.confirm_delete_metadata.max_retry_seconds",
-                DEFAULT_CONFIRM_DELETE_METADATA_MAX_RETRY_SECONDS);
         RETRY_CYCLE_PERIOD_SECONDS = GlobalProperties.parseIntegerProperty(
                 "bulkdeleter.retry_cycle_period_seconds",
                 DEFAULT_RETRY_CYCLE_PERIOD_SECONDS);
@@ -141,6 +112,20 @@ public class ClickHouseBulkDeleter {
         return countOfDeletedRecords;
     }
 
+    /**
+     * Drops all pending deletes without running them.
+     *
+     * @return  the number of deleters that were discarded
+     */
+    public static int discardAll() {
+        List<ClickHouseBulkDeleter> allDeleters = new ArrayList<>(BULK_DELETERS.values());
+        BULK_DELETERS.clear();
+        for (ClickHouseBulkDeleter d : allDeleters) {
+            d.teardown();
+        }
+        return allDeleters.size();
+    }
+
 // --- Static helper functions
 
     // might be made public in the future for partial flushes (would require testing)
@@ -150,14 +135,23 @@ public class ClickHouseBulkDeleter {
             throw new RuntimeException("a ClickHouseBulkDeleter object had been flushed previously, and was attempted to be flushed a second time");
         }
         List<ClickHouseBulkDeleter> effectiveDeleters = deletersWithPendingDeletes(deleters);
+        boolean deletionReturned = false;
         try {
-            dropExistingStagingTables(effectiveDeleters, false); // drop any leftover tables from previous crash/failure
+            dropExistingStagingTables(effectiveDeleters, false); // verify old IDs before reusing staging tables
             createStagingTables(effectiveDeleters);
             populateStagingTables(effectiveDeleters);
             totalDeleted = deleteRecordsReferencedInStagingTables(effectiveDeleters);
+            deletionReturned = true;
         } finally {
-            dropExistingStagingTables(effectiveDeleters, true);
-            teardownDeleters(effectiveDeleters);
+            try {
+                if (deletionReturned) {
+                    dropExistingStagingTables(effectiveDeleters, true);
+                } else {
+                    dropStagingTablesAfterFailure(effectiveDeleters);
+                }
+            } finally {
+                teardownDeleters(effectiveDeleters);
+            }
         }
         return totalDeleted;
     }
@@ -245,8 +239,25 @@ public class ClickHouseBulkDeleter {
             // wait until all ids in the stagingTable table have been fully deleted from the target table
             if (deletionHasBeenExecuted) {
                 d.confirmDeletionIsComplete();
+            } else {
+                d.confirmLeftoverDeletionIsComplete();
             }
             d.dropStagingTable(deletionHasBeenExecuted);
+        }
+    }
+
+    private static void dropStagingTablesAfterFailure(List<ClickHouseBulkDeleter> deleters) {
+        for (ClickHouseBulkDeleter d : deleters) {
+            if (!d.stagingCreationAttempted || d.deleteIssued) {
+                // Preserve old staging tables and ambiguous DELETEs until their IDs are confirmed gone.
+                log.warn("leaving staging table {} in place because its delete may still be running", d.stagingTable);
+                continue;
+            }
+            try {
+                d.dropStagingTable(true);
+            } catch (DaoException e) {
+                log.warn("could not drop staging table {} after a failed delete; the next run must verify its IDs before dropping it", d.stagingTable, e);
+            }
         }
     }
 
@@ -301,6 +312,7 @@ public class ClickHouseBulkDeleter {
                     "CREATE TABLE %s (id Int64) ENGINE = MergeTree() ORDER BY id",
                     this.stagingTable);
             try (PreparedStatement stmt = con.prepareStatement(createTableStatementString)) {
+                stagingCreationAttempted = true;
                 stmt.executeUpdate();
             } finally {
                 JdbcUtil.closeAll(ClickHouseBulkDeleter.class, con, null, null);
@@ -337,6 +349,7 @@ public class ClickHouseBulkDeleter {
         try {
             Connection con = JdbcUtil.getDbConnection(ClickHouseBulkDeleter.class);
             try (PreparedStatement stmt = con.prepareStatement(statementString)) {
+                this.deleteIssued = true; // set before executing: a timed-out statement may still have been accepted
                 records_deleted = stmt.executeUpdate();
             } finally {
                 JdbcUtil.closeAll(ClickHouseBulkDeleter.class, con, null, null);
@@ -392,30 +405,33 @@ public class ClickHouseBulkDeleter {
     }
 
     private void confirmDeletionIsComplete() throws DaoException {
-        this.confirmDeletionIsCompleteInData();
-        this.confirmDeletionIsCompleteInMetadata();
-    }
-
-    private void confirmDeletionIsCompleteInData() throws DaoException {
-        if (!this.conditionIsTrueAfterQueryWithRetry(this::deletionIsComplete, DEFAULT_CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS)) {
+        if (!this.conditionIsTrueAfterQueryWithRetry(this::deletionIsComplete, CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS)) {
             String exceptionMessageString = String.format(
                     "Failed to complete the delete operation on all replicas for table %s after retrying for %d seconds",
                     this.targetTable,
-                    DEFAULT_CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS);
+                    CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS);
             throw new DaoException(exceptionMessageString);
         }
         // TODO: if condition fails a few times, we might start checking whether any
         // mutations are still in progress -- if not, stop waiting and fail early
     }
 
-    private void confirmDeletionIsCompleteInMetadata() throws DaoException {
-        if (!this.conditionIsTrueAfterQueryWithRetry(this::allReplicasReportSameMetadataForTargetTable, CONFIRM_DELETE_METADATA_MAX_RETRY_SECONDS)) {
-            String exceptionMessageString = String.format(
-                    "Metadata for table %s could not be confirmed to have propagated across all cluster replica nodes after retrying for %d seconds",
-                    this.targetTable,
-                    CONFIRM_DELETE_METADATA_MAX_RETRY_SECONDS);
-            throw new DaoException(exceptionMessageString);
+    private void confirmLeftoverDeletionIsComplete() throws DaoException {
+        String absentQuery = String.format(
+                "SELECT hostname() AS host, countIf(database = current_database() AND name = '%s') AS table_count "
+                + "FROM clusterAllReplicas('default', 'system', 'tables') GROUP BY host", stagingTable);
+        try {
+            if (allReplicasReportExpectedResult(absentQuery, "table_count",
+                    AllReplicaTestType.EXPECTED_VALUE, AllReplicaCriterionType.LONG, 0L)) {
+                return;
+            }
+        } catch (SQLException e) {
+            throw new DaoException(e);
         }
+        // Never replace an earlier attempt's IDs, even if it never submitted its DELETE.
+        // Missing replicas or unfinished deletes must fail closed and retain the table.
+        confirmCreationOfStagingTable();
+        confirmDeletionIsComplete();
     }
 
 // functional predicates for performing tests (these may return SQLException which allows retry, or DaoException for fatal failures)
@@ -442,24 +458,19 @@ public class ClickHouseBulkDeleter {
     }
 
     private boolean deletionIsComplete() throws SQLException, DaoException {
-        String getUndeletedRecordCountsString = String.format(
-                "SELECT count() AS record_count FROM %s WHERE %s IN (SELECT id FROM %s)",
+        // Broadcast the union of saved IDs so a replica cannot pass because its staging
+        // copy is missing IDs. Include zero rows for hosts with no remaining matches.
+        String query = String.format(
+                "SELECT host, sum(record_count) AS record_count FROM ("
+                + "SELECT hostname() AS host, count() AS record_count "
+                + "FROM clusterAllReplicas('default', currentDatabase(), '%s') "
+                + "WHERE %s GLOBAL IN (SELECT id FROM clusterAllReplicas('default', currentDatabase(), '%s')) GROUP BY host "
+                + "UNION ALL SELECT hostname() AS host, toUInt64(0) AS record_count "
+                + "FROM clusterAllReplicas('default', 'system', 'one')) GROUP BY host "
+                + "SETTINGS skip_unavailable_shards = 0",
                 targetTable, idColumn, stagingTable);
-        return queryProducedExpectedResult(getUndeletedRecordCountsString, "record_count", 0L);
-    }
-
-    private boolean allReplicasReportSameMetadataForTargetTable() throws SQLException, DaoException {
-        String queryPart1 = "SELECT host, sum(record_count) AS total_rows FROM ((";
-        String queryPart2 = "SELECT hostname() AS host, rows AS record_count FROM clusterAllReplicas('default', 'system', 'parts')";
-        String queryPart3 = "WHERE database = current_database() AND table = ";
-        String queryPart4 = ") union all (";
-        // This union insures that at least one part with one record is included in the query result before aggregation. In this way, every host will be present in the results
-        String queryPart5 = "SELECT hostname() AS host, 0 AS record_count FROM clusterAllReplicas('default', 'system', 'one')";
-        String queryPart6 = ")) GROUP BY host";
-        String getMetadataString = String.format(
-                "%s%s %s '%s'%s%s%s",
-                queryPart1, queryPart2, queryPart3, targetTable, queryPart4, queryPart5, queryPart6);
-        return allReplicasReportExpectedResult(getMetadataString, "total_rows", AllReplicaTestType.CONSISTENT, AllReplicaCriterionType.LONG, null);
+        return allReplicasReportExpectedResult(query, "record_count",
+                AllReplicaTestType.EXPECTED_VALUE, AllReplicaCriterionType.LONG, 0L);
     }
 
 // reusable logic to perform test/retry loops for database queries with criteria
@@ -485,11 +496,11 @@ public class ClickHouseBulkDeleter {
                         "SQL Exception encountered during try/retry loop on cycle number %d : %s",
                         cycle, e.getMessage());
                 log.warn(msg);
-                if (exceptionsEncountered > DEFAULT_RETRY_CYCLE_MAX_EXCEPTION_COUNT) {
+                if (exceptionsEncountered > RETRY_CYCLE_MAX_EXCEPTION_COUNT) {
                     throw new DaoException(e);
                 }
             } finally {
-                if (returnValue == false && cycle < totalCycleCount - 1 && exceptionsEncountered <= DEFAULT_RETRY_CYCLE_MAX_EXCEPTION_COUNT) {
+                if (returnValue == false && cycle < totalCycleCount - 1 && exceptionsEncountered <= RETRY_CYCLE_MAX_EXCEPTION_COUNT) {
                     // sleep if we will be trying another iteration
                     try {
                         Thread.sleep(1000 * RETRY_CYCLE_PERIOD_SECONDS);
@@ -502,34 +513,6 @@ public class ClickHouseBulkDeleter {
             }
         }
         return returnValue;
-    }
-
-    // checks specified outputField in the results of running queryString and looks for expectedResult
-    // only the first result (in the result set) is examined
-    private boolean queryProducedExpectedResult(String queryString, String outputField, long expectedResult) throws SQLException {
-        Connection con = JdbcUtil.getDbConnection(ClickHouseBulkDeleter.class);
-        try (PreparedStatement pstmt = con.prepareStatement(queryString);
-                ResultSet rs = pstmt.executeQuery()) {
-            if (!rs.next()) {
-                log.warn(String.format(
-                        "evaluation of query produced empty result set : %s",
-                        queryString));
-                return false;
-            }
-            long result = rs.getLong(outputField);
-            if (result != expectedResult) {
-                log.warn(String.format(
-                        "waiting to reach expected result for query '%s' : expected %d saw %d",
-                        queryString,
-                        expectedResult,
-                        result
-                        ));
-                return false;
-            }
-        } finally {
-            JdbcUtil.closeAll(ClickHouseBulkDeleter.class, con, null, null);
-        }
-        return true;
     }
 
     // queryString must be a SQL query which returns results which includes a field "host" with the hostname() of the replica responding. "SELECT hostname() AS host..."
@@ -607,7 +590,7 @@ public class ClickHouseBulkDeleter {
     private Set<String> getReplicaHostnames() throws SQLException {
         Set<String> hostnameSet = new HashSet<>();
         Connection con = JdbcUtil.getDbConnection(ClickHouseBulkDeleter.class);
-        String getHostNamesQueryString = "SELECT hostname() AS host FROM clusterAllReplicas('default', 'system', 'one') GROUP BY host";
+        String getHostNamesQueryString = "SELECT hostname() AS host FROM clusterAllReplicas('default', 'system', 'one') GROUP BY host SETTINGS skip_unavailable_shards = 0";
         try (PreparedStatement pstmt = con.prepareStatement(getHostNamesQueryString);
                 ResultSet rs = pstmt.executeQuery()) {
             while (rs.next()) {

@@ -1,33 +1,7 @@
 /*
  * Copyright (c) 2015 - 2019 Memorial Sloan-Kettering Cancer Center.
  *
- * This library is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY, WITHOUT EVEN THE IMPLIED WARRANTY OF MERCHANTABILITY OR FITNESS
- * FOR A PARTICULAR PURPOSE. The software and documentation provided hereunder
- * is on an "as is" basis, and Memorial Sloan-Kettering Cancer Center has no
- * obligations to provide maintenance, support, updates, enhancements or
- * modifications. In no event shall Memorial Sloan-Kettering Cancer Center be
- * liable to any party for direct, indirect, special, incidental or
- * consequential damages, including lost profits, arising out of the use of this
- * software and its documentation, even if Memorial Sloan-Kettering Cancer
- * Center has been advised of the possibility of such damage.
- */
-
-/*
- * This file is part of cBioPortal.
- *
- * cBioPortal is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 package org.mskcc.cbio.portal.scripts;
@@ -172,12 +146,17 @@ public class ImportTabDelimData {
      *
      */
     public void importData() throws Exception {
-        this.numLines = FileUtil.getNumLines(dataFile);
-        ProgressMonitor.setMaxValue(numLines);
-        BackupUtil.conditionalBackup(isIncrementalUpdateMode, List.of("genetic_alteration", "genetic_profile_samples", "sample_profile"), this::importDataInternal);
+        importData(null);
     }
 
-    void importDataInternal() throws Exception {
+    /** Use the entity IDs produced by the metadata import without rereading newly inserted rows. */
+    public void importData(Map<String, Integer> genericAssayEntities) throws Exception {
+        this.numLines = FileUtil.getNumLines(dataFile);
+        ProgressMonitor.setMaxValue(numLines);
+        BackupUtil.conditionalBackup(isIncrementalUpdateMode, List.of("genetic_alteration", "genetic_profile_samples", "sample_profile"), () -> importDataInternal(genericAssayEntities));
+    }
+
+    private void importDataInternal(Map<String, Integer> genericAssayEntities) throws Exception {
         try (FileReader reader = new FileReader(dataFile);
             BufferedReader buf = new BufferedReader(reader)) {
 
@@ -287,10 +266,12 @@ public class ImportTabDelimData {
                 ClickHouseBulkLoader.bulkLoadOn();
             }
 
-            // load entities map from database
+            // Prefer IDs retained from the metadata import; standalone callers load existing entities.
             Map<String, Integer> genericAssayStableIdToEntityIdMap = Collections.emptyMap();
             if (isGenericAssayProfile) {
-                genericAssayStableIdToEntityIdMap = GenericAssayMetaUtils.buildGenericAssayStableIdToEntityIdMap();
+                genericAssayStableIdToEntityIdMap = genericAssayEntities != null
+                    ? genericAssayEntities
+                    : GenericAssayMetaUtils.buildGenericAssayStableIdToEntityIdMap();
             }
 
 
