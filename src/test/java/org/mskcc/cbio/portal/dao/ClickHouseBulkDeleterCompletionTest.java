@@ -22,6 +22,7 @@ public class ClickHouseBulkDeleterCompletionTest {
     private MockedStatic<JdbcUtil> jdbc;
     private Connection connection;
     private final List<String> updates = new ArrayList<>();
+    private final List<String> events = new ArrayList<>();
     private String[] reportedHosts = {"a", "b"};
     private long[] remaining = {0, 0};
     private boolean leftover;
@@ -47,6 +48,7 @@ public class ClickHouseBulkDeleterCompletionTest {
                     return result(new String[]{"a", "b"}, new long[]{1, 1});
                 if (sql.contains("GLOBAL IN")) {
                     deletionChecks++;
+                    events.add("CHECK");
                     assertTrue(sql.contains("skip_unavailable_shards = 0"));
                     return result(reportedHosts, remaining);
                 }
@@ -55,6 +57,7 @@ public class ClickHouseBulkDeleterCompletionTest {
             when(statement.executeUpdate()).thenAnswer(ignored -> {
                 if (sql.startsWith("DROP") && updates.isEmpty()) checksBeforeFirstDrop = deletionChecks;
                 updates.add(sql);
+                events.add(sql.split(" ")[0]);
                 if (sql.startsWith("DELETE") && failDelete) throw new SQLException("response lost");
                 return 1;
             });
@@ -97,6 +100,26 @@ public class ClickHouseBulkDeleterCompletionTest {
         reportedHosts = new String[]{};
         remaining = new long[]{};
         assertFalse(deletionIsComplete());
+    }
+
+    @Test
+    public void deleteReturnsOnceAcceptedAndEveryReplicaIsCheckedBeforeDrop() throws Exception {
+        // GIVEN a pending delete and no staging table left over from an earlier run
+        ClickHouseBulkDeleter.getBulkDeleter("test_target", "id").addId(2);
+
+        // WHEN the deletes are flushed
+        ClickHouseBulkDeleter.flushAll();
+
+        // THEN the DELETE does not wait for replicas inside the statement
+        String delete = updates.stream().filter(sql -> sql.startsWith("DELETE")).findFirst().orElseThrow();
+        assertTrue(delete.endsWith("SETTINGS lightweight_deletes_sync = 0"));
+
+        // AND every replica is checked after the DELETE and before the staging table is dropped
+        int deleteAt = events.indexOf("DELETE");
+        int finalDropAt = events.lastIndexOf("DROP");
+        assertTrue(deleteAt < events.lastIndexOf("CHECK"));
+        assertTrue(events.lastIndexOf("CHECK") < finalDropAt);
+        assertTrue(deleteAt < finalDropAt);
     }
 
     @Test

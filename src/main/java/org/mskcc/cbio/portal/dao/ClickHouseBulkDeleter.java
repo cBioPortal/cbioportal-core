@@ -103,6 +103,12 @@ public class ClickHouseBulkDeleter {
         return BULK_DELETERS.computeIfAbsent(key, k -> new ClickHouseBulkDeleter(targetTable, idColumn));
     }
 
+    /**
+     * Runs all pending deletes and returns once every replica no longer returns the deleted rows.
+     *
+     * @return  the row count the server reported when it accepted the DELETEs. Because a DELETE is
+     *          accepted before it finishes, this is not a reliable count of deleted rows.
+     */
     public static long flushAll() throws DaoException {
         List<ClickHouseBulkDeleter> allDeleters = BULK_DELETERS.values().stream().collect(Collectors.toList());
         long countOfDeletedRecords = ClickHouseBulkDeleter.flush(allDeleters); // deleters which have any potential deletes are removed from BULK_DELETERS here
@@ -343,8 +349,17 @@ public class ClickHouseBulkDeleter {
 
     private long deleteRecordsReferencedInStagingTable() throws DaoException {
         long records_deleted;
+        // Return as soon as the server has accepted the DELETE, without waiting for it to finish.
+        // The caller then waits in confirmDeletionIsComplete(), which checks every replica with
+        // short queries before the staging table is dropped.
+        //
+        // Waiting inside the DELETE (the default, lightweight_deletes_sync = 2) holds one HTTP
+        // request open while every replica applies it. On ClickHouse Cloud that wait can fail on
+        // the server (for example a Keeper "Session expired" after about 9 minutes) without the
+        // error ever reaching the client, which then sits idle until the 1-hour socket timeout
+        // even though the rows were deleted. Requires ClickHouse 24.4 or later.
         String statementString = String.format(
-                "DELETE FROM %s WHERE %s IN (SELECT id FROM %s)",
+                "DELETE FROM %s WHERE %s IN (SELECT id FROM %s) SETTINGS lightweight_deletes_sync = 0",
                 targetTable, idColumn, stagingTable);
         try {
             Connection con = JdbcUtil.getDbConnection(ClickHouseBulkDeleter.class);
