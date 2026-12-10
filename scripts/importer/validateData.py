@@ -507,7 +507,7 @@ class Validator(object):
             for unique_col_name in self.UNIQUE_COLUMNS:
                 col_index = _get_column_index(header_cols, unique_col_name)
                 if col_index > -1:
-                    self.unique_col_data[_get_column_index(header_cols, unique_col_name)] = []
+                    self.unique_col_data[col_index] = set()
 
             if self.checkHeader(header_cols) > 0:
                 if not self.relaxed_mode:
@@ -547,7 +547,7 @@ class Validator(object):
                                 cell_value, self.cols[unique_col_index])
                             continue
                         # add the value to the set for comparison with other rows
-                        previous_values.append(cell_value)
+                        previous_values.add(cell_value)
                     self.checkLine(fields)
 
             # (tuple of) string(s) of the newlines read (for 'rU' mode files)
@@ -5504,6 +5504,11 @@ def load_portal_info(path, logger, offline=False):
 
     if all(d is None for d in list(portal_dict.values())):
         raise LookupError('No portal information found at {}'.format(path))
+    # Without an aliases file, check genes against the genes alone, as when
+    # reading a portal's API, which has no endpoint for aliases.
+    if portal_dict['genes'] is not None and portal_dict['genesaliases'] is None:
+        logger.info('No gene aliases found; checking gene symbols without aliases')
+        portal_dict['genesaliases'] = {}
     return PortalInstance(portal_info_dict=portal_dict['info'],
                           cancer_type_dict=portal_dict['cancer-types'],
                           hugo_entrez_map=portal_dict['genes'],
