@@ -15,7 +15,11 @@ import org.mskcc.cbio.portal.util.ProgressMonitor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.*;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileReader;
+import java.io.IOException;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
@@ -25,7 +29,7 @@ import java.util.Properties;
  * Script to import an embedding data
  * @author leslie
  */
-public class ImportEmbeddingData extends ConsoleRunnable{
+public class ImportEmbeddingData extends ConsoleRunnable {
     private static final Logger log = LoggerFactory.getLogger(ImportEmbeddingData.class);
     private CancerStudy cancerStudy;
     private File embeddingDataFile;
@@ -51,19 +55,18 @@ public class ImportEmbeddingData extends ConsoleRunnable{
         super(args);
     }
 
-    public void setFile(CancerStudy cancerStudy, File embeddingDataFile)
-    {
+    public void setFile(CancerStudy cancerStudy, File embeddingDataFile) {
         this.cancerStudy = cancerStudy;
         this.embeddingDataFile = embeddingDataFile;
     }
 
     // need to pay attention to the order at which it is passed to the method  must be order
-    //might delete test for adding embedding data  and the model
+    // might delete test for adding embedding data  and the model
     // TODO Need to be able to count the number of sample and patient embedding added to display that into the progress message
-    //TODO Decide upon if there is a failure during the import process shpuld partial data be added or the whole data discarded
-    public void importData()throws Exception{
+    // TODO Decide upon if there is a failure during the import process shpuld partial data be added or the whole data discarded
+    public void importData() throws Exception {
         ClickHouseBulkLoader.bulkLoadOn();
-        try(BufferedReader buff = new BufferedReader(new FileReader(embeddingDataFile))){
+        try (BufferedReader buff = new BufferedReader(new FileReader(embeddingDataFile))) {
             String line = buff.readLine();
 
             // Get the headers to know which index belongs to which value
@@ -72,33 +75,33 @@ public class ImportEmbeddingData extends ConsoleRunnable{
             // need to fix this to not be hardcoded and to be create a single point
             // of entry a helper method to handle extracting this values
             int embeddingIdIndex = findEmbeddingIndex(headerIndexMap);
-            int sampleIndex =findSampleIndex(headerIndexMap);
+            int sampleIndex = findSampleIndex(headerIndexMap);
             int patientIndex = findPatientIndex(headerIndexMap);
             int xIndex = findXIndex(headerIndexMap);
             int yIndex = findYIndex(headerIndexMap);
-            int customIndex = findCustomAttributeIndex(headerIndexMap);
+            int customAttributeIndex = findCustomAttributeIndex(headerIndexMap);
             ProgressMonitor.setCurrentMessage("Loading embedding data into database...");
             int recordCount = 0;
             int patientEmbedding = 0;
             int sampleEmbedding = 0;
 
-            while((line = buff.readLine())!=null){
+            while ((line = buff.readLine()) != null) {
                 String[] fieldValues = getFieldValues(line, headerIndexMap);
 
                 String embeddingId = fieldValues[embeddingIdIndex].trim();
-                int cancerStudyId =  cancerStudy.getInternalId();
+                int cancerStudyId = cancerStudy.getInternalId();
                 String sampleId = fieldValues[sampleIndex].trim();
                 String patientId = fieldValues[patientIndex].trim();
                 String x = fieldValues[xIndex].trim();
                 String y = fieldValues[yIndex].trim();
-                String customAttribute = fieldValues[customIndex].trim();
+                String customAttribute = fieldValues[customAttributeIndex].trim();
                 // check if embedding definition already exists
                 // the hashMap else query for embedding definition for the internal id
                 Integer embeddingDefinitionId = seenDefinitionIds.get(embeddingId);
-                if(sampleId.isEmpty()){
-                    patientEmbedding+=1;
-                }else{
-                    sampleEmbedding+=1;
+                if (sampleId.isEmpty()) {
+                    patientEmbedding += 1;
+                } else {
+                    sampleEmbedding += 1;
                 }
 
                 if (embeddingDefinitionId == null) {
@@ -115,15 +118,13 @@ public class ImportEmbeddingData extends ConsoleRunnable{
                     seenDefinitionIds.put(embeddingId, embeddingDefinitionId);
                 }
                 DaoEmbeddingData.addEmbeddingData(Integer.toString(embeddingDefinitionId), patientId,
-                        sampleId,x,y,customAttribute, cancerStudyId);
-                recordCount+=1;
-
-
+                        sampleId, x, y, customAttribute, cancerStudyId);
+                recordCount += 1;
             }
             ProgressMonitor.setCurrentMessage("--> records inserted into `" + TABLE + "` table: " + recordCount);
             ProgressMonitor.setCurrentMessage("--> Patient embedding inserted into `" + TABLE + "` table: " + patientEmbedding);
             ProgressMonitor.setCurrentMessage("--> Sample embedding inserted into `" + TABLE + "` table: " + sampleEmbedding);
-        }finally {
+        } finally {
             if (ClickHouseBulkLoader.isBulkLoad()) {
                 ClickHouseBulkLoader.flushAll();
                 ClickHouseBulkLoader.relaxedModeOff();
@@ -154,81 +155,78 @@ public class ImportEmbeddingData extends ConsoleRunnable{
 
     private Map<String, Integer> makeHeaderIndexMap(String[] headerNames) {
         Map<String, Integer> headerIndexMap = new HashMap<String, Integer>();
-        for (int i= 0; i < headerNames.length; i++) {
+        for (int i = 0; i < headerNames.length; i++) {
             headerIndexMap.put(headerNames[i], i);
         }
         return headerIndexMap;
     }
 
-    private int findEmbeddingIndex(Map<String, Integer> headerIndexMap){
+    private int findEmbeddingIndex(Map<String, Integer> headerIndexMap) {
         if (!headerIndexMap.containsKey(EMBEDDING_ID_COLUMN_NAME)) {
             throw new RuntimeException("Missing required column: " + EMBEDDING_ID_COLUMN_NAME);
         }
         return headerIndexMap.get(EMBEDDING_ID_COLUMN_NAME);
     }
 
-    private int findSampleIndex(Map<String, Integer> headerIndexMap){
+    private int findSampleIndex(Map<String, Integer> headerIndexMap) {
         if (!headerIndexMap.containsKey(SAMPLE_ID_COLUMN_NAME)) {
             throw new RuntimeException("Missing required column: " + SAMPLE_ID_COLUMN_NAME);
         }
         return headerIndexMap.get(SAMPLE_ID_COLUMN_NAME);
     }
 
-    private int findPatientIndex(Map<String, Integer> headerIndexMap){
+    private int findPatientIndex(Map<String, Integer> headerIndexMap) {
         if (!headerIndexMap.containsKey(PATIENT_ID_COLUMN_NAME)) {
             throw new RuntimeException("Missing required column: " + PATIENT_ID_COLUMN_NAME);
         }
         return headerIndexMap.get(PATIENT_ID_COLUMN_NAME);
     }
 
-    private int findXIndex(Map<String, Integer> headerIndexMap){
+    private int findXIndex(Map<String, Integer> headerIndexMap) {
         if (!headerIndexMap.containsKey(X__COLUMN_NAME)) {
             throw new RuntimeException("Missing required column for embedding point: " + X__COLUMN_NAME);
         }
         return headerIndexMap.get(X__COLUMN_NAME);
     }
 
-    private int findYIndex(Map<String, Integer> headerIndexMap){
+    private int findYIndex(Map<String, Integer> headerIndexMap) {
         if (!headerIndexMap.containsKey(Y_COLUMN_NAME)) {
             throw new RuntimeException("Missing required column for embedding point: " + Y_COLUMN_NAME);
         }
         return headerIndexMap.get(Y_COLUMN_NAME);
     }
 
-    private int findCustomAttributeIndex(Map<String, Integer> headerIndexMap){
+    private int findCustomAttributeIndex(Map<String, Integer> headerIndexMap) {
         if (!headerIndexMap.containsKey(CUSTOM_ATTRIBUTE_COLUMN_NAME)) {
             throw new RuntimeException("Missing required column: " + CUSTOM_ATTRIBUTE_COLUMN_NAME);
         }
         return headerIndexMap.get(CUSTOM_ATTRIBUTE_COLUMN_NAME);
     }
 
-
-
-
     @Override
     public void run() {
-        try{
+        try {
             String progName = "importEmbeddingData";
             String description = "Import Embedding data files.";
             // usage: --data <data_file.txt> --meta <meta_file.txt> --loadMode [directLoad|bulkLoad (default)] [--noprogress]
 
             OptionParser parser = new OptionParser();
-            OptionSpec<String> data = parser.accepts( "data",
-                    "embedding data file" ).withRequiredArg().describedAs( "data_file.txt" ).ofType( String.class );
-            OptionSpec<String> meta = parser.accepts( "meta",
-                    "meta (description) file" ).withOptionalArg().describedAs( "meta_file.txt" ).ofType( String.class );
+            OptionSpec<String> data = parser.accepts("data",
+                    "embedding data file").withRequiredArg().describedAs("data_file.txt").ofType(String.class);
+            OptionSpec<String> meta = parser.accepts("meta",
+                    "meta (description) file").withOptionalArg().describedAs("meta_file.txt").ofType(String.class);
             OptionSpec<String> study = parser.accepts("study",
                     "cancer study id").withOptionalArg().describedAs("study").ofType(String.class);
             // this importer only supports bulk load; loadMode is validated below.
-            parser.accepts( "loadMode", "direct (per record) or bulk load of data" )
-                    .withOptionalArg().describedAs( "[directLoad|bulkLoad (default)]" ).ofType( String.class );
+            parser.accepts("loadMode", "direct (per record) or bulk load of data")
+                    .withOptionalArg().describedAs("[directLoad|bulkLoad (default)]").ofType(String.class);
             parser.accepts("noprogress", "this option can be given to avoid the messages regarding memory usage and % complete");
             OptionSpec<String> overWriteExistingFlag = parser.accepts("overwrite-existing",
                     "Flag that enables re-uploading data for the patient/sample entries that already exist in the database").withOptionalArg().describedAs("overwrite-existing").ofType(String.class);
             OptionSet options = null;
 
             try {
-                options = parser.parse( args );
+                options = parser.parse(args);
             } catch (OptionException e) {
                 throw new UsageException(
                         progName, description, parser,
@@ -242,8 +240,8 @@ public class ImportEmbeddingData extends ConsoleRunnable{
             }
 
             File embeddingData_f = null;
-            if( options.has( data ) ){
-                embeddingData_f = new File( options.valueOf( data ) );
+            if (options.has(data)) {
+                embeddingData_f = new File(options.valueOf(data));
             } else {
                 throw new UsageException(
                         progName, description, parser,
@@ -252,12 +250,10 @@ public class ImportEmbeddingData extends ConsoleRunnable{
             this.overwriteExisting = options.has(overWriteExistingFlag);
             boolean relaxed = false;
             String cancerStudyStableId = null;
-            if( options.has ( study ) )
-            {
+            if (options.has(study)) {
                 cancerStudyStableId = options.valueOf(study);
             }
-            if( options.has ( meta ) )
-            {
+            if (options.has(meta)) {
                 properties = new TrimmedProperties();
                 properties.load(new FileInputStream(options.valueOf(meta)));
                 cancerStudyStableId = properties.getProperty("cancer_study_identifier");
@@ -275,7 +271,7 @@ public class ImportEmbeddingData extends ConsoleRunnable{
             setFile(cancerStudy, embeddingData_f);
             importData();
 
-        }catch (RuntimeException e) {
+        } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {
             throw new RuntimeException(e);
@@ -292,20 +288,17 @@ public class ImportEmbeddingData extends ConsoleRunnable{
             System.err.println("Done.");
             Date end = new Date();
             long totalTime = end.getTime() - start.getTime();
-            System.err.println ("Total time:  " + totalTime + " ms\n");
-
-        }
-        catch (UsageException e) {
+            System.err.println("Total time:  " + totalTime + " ms\n");
+        } catch (UsageException e) {
             e.printUsageLine();
-        }
-        catch (Throwable t) {
+        } catch (Throwable t) {
             ConsoleUtil.showWarnings();
-            System.err.println ("\nABORTED!");
+            System.err.println("\nABORTED!");
             t.printStackTrace();
         }
     }
 
-    public static void main(String[] args){
+    public static void main(String[] args) {
         ConsoleRunnable runner = new ImportEmbeddingData(args);
         runner.runInConsole();
     }

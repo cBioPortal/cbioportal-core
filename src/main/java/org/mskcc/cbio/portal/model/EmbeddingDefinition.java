@@ -11,9 +11,8 @@ public class EmbeddingDefinition {
     private String entityType;
     private String reductionTechnique;
 
-
     public EmbeddingDefinition(String embeddingId, String shortName, String name,
-                               String description, String entityType, String reductionTechnique) {
+            String description, String entityType, String reductionTechnique) {
         this.embeddingId = embeddingId;
         this.shortName = shortName;
         this.name = name;

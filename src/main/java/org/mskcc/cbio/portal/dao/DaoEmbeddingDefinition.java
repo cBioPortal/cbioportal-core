@@ -16,71 +16,67 @@ public final class DaoEmbeddingDefinition {
     private static final String EMBEDDING_DEFINITION_SEQUENCE = "seq_embedding_definition";
     public static final String TABLE = "embedding_definition";
 
-    public static void addDatum(EmbeddingDefinition embeddingDefinition) throws DaoException
-    {
+    public static void addDatum(EmbeddingDefinition embeddingDefinition) throws DaoException {
         Connection con = null;
         PreparedStatement pstmt = null;
         ResultSet rs = null;
 
-        try{
+        try {
             long internalId = ClickHouseAutoIncrement.nextId(EMBEDDING_DEFINITION_SEQUENCE);
             con = JdbcUtil.getDbConnection(DaoEmbeddingDefinition.class);
-            pstmt = con.prepareStatement("INSERT INTO " +TABLE +
+            pstmt = con.prepareStatement("INSERT INTO " + TABLE +
                     " ( `internal_id`, `embedding_id`, `short_name`, `name`, `description`,`entity_type`,`reduction_technique`) " +
                     "VALUES (?,?,?,?,?,?,?)");
-            pstmt.setLong(1,internalId);
-            pstmt.setString(2,embeddingDefinition.getEmbeddingId());
-            pstmt.setString(3,embeddingDefinition.getShortName());
-            pstmt.setString(4,embeddingDefinition.getName());
-            pstmt.setString(5,embeddingDefinition.getDescription());
-            pstmt.setString(6,embeddingDefinition.getEntityType());
-            pstmt.setString(7,embeddingDefinition.getReductionTechnique());
+            pstmt.setLong(1, internalId);
+            pstmt.setString(2, embeddingDefinition.getEmbeddingId());
+            pstmt.setString(3, embeddingDefinition.getShortName());
+            pstmt.setString(4, embeddingDefinition.getName());
+            pstmt.setString(5, embeddingDefinition.getDescription());
+            pstmt.setString(6, embeddingDefinition.getEntityType());
+            pstmt.setString(7, embeddingDefinition.getReductionTechnique());
             pstmt.executeUpdate();
         } catch (SQLException e) {
             throw new DaoException(e);
-        }
-        finally {
+        } finally {
             JdbcUtil.closeAll(DaoEmbeddingDefinition.class, con, pstmt, null);
         }
     }
 
-    public static boolean checkDefinitionExists(String embeddingID) throws DaoException{
+    public static boolean checkDefinitionExists(String embeddingID) throws DaoException {
         Connection con = null;
         PreparedStatement pstmt = null;
         ResultSet rs = null;
-        try{
+        try {
             con = JdbcUtil.getDbConnection(DaoEmbeddingDefinition.class);
-            pstmt = con.prepareStatement("SELECT 1 FROM "+ TABLE +
+            pstmt = con.prepareStatement("SELECT 1 FROM " + TABLE +
                     " WHERE embedding_id=?");
-            pstmt.setString(1,embeddingID);
+            pstmt.setString(1, embeddingID);
             rs = pstmt.executeQuery();
             return rs.next();
         } catch (SQLException e) {
             throw new DaoException(e);
-        }
-        finally {
+        } finally {
             JdbcUtil.closeAll(DaoEmbeddingDefinition.class, con, pstmt, rs);
         }
     }
 
-    public static int getDefinitionId(String embeddingID) throws DaoException{
+    public static int getDefinitionId(String embeddingID) throws DaoException {
         Connection con = null;
         PreparedStatement pstmt = null;
         ResultSet rs = null;
 
-        try{
+        try {
             con = JdbcUtil.getDbConnection(DaoEmbeddingDefinition.class);
-            pstmt = con.prepareStatement("SELECT internal_id FROM "+ TABLE +
+            pstmt = con.prepareStatement("SELECT internal_id FROM " + TABLE +
                     " WHERE embedding_id=?");
-            pstmt.setString(1,embeddingID);
+            pstmt.setString(1, embeddingID);
             rs = pstmt.executeQuery();
             if (rs.next()) {
                 return rs.getInt("internal_id");
             }
         } catch (SQLException e) {
             throw new DaoException(e);
-        }
-        finally {
+        } finally {
             JdbcUtil.closeAll(DaoEmbeddingDefinition.class, con, pstmt, rs);
         }
         return -1;

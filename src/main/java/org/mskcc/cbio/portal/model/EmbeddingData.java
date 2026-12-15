@@ -9,13 +9,13 @@ public class EmbeddingData {
     private int cancerStudyId; // storing the id for the cancer study identifierand
     private String customAttribute;
     public EmbeddingData(int embeddingDefinitionId, String sampleId, String patientId,
-                         double x, double y, String customAttribute, Integer cancerStudyId) {
+            double x, double y, String customAttribute, Integer cancerStudyId) {
         this.embeddingDefinitionId = embeddingDefinitionId;
         this.sampleId = sampleId;
         this.patientId = patientId;
         this.x = x;
         this.y = y;
-        this.customAttribute =  customAttribute;
+        this.customAttribute = customAttribute;
         this.cancerStudyId = cancerStudyId;
     }
 
@@ -75,5 +75,5 @@ public class EmbeddingData {
         this.customAttribute = customAttribute;
     }
 
-    //TODO need to add the equals/hascode method
+    // TODO need to add the equals/hascode method
 }

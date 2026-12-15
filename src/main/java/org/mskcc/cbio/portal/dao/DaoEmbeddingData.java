@@ -13,15 +13,15 @@ public final class DaoEmbeddingData {
 
     public static final String TABLE = "embedding_data";
 
-    private DaoEmbeddingData(){}
+    private DaoEmbeddingData() {}
 
-    public static void addEmbeddingData( String InternalId, String  patientId,
-                                       String sampleId, String x, String y, String customAttribute, int CancerStudyId)
-    throws DaoException{
+    public static void addEmbeddingData(String InternalId, String patientId,
+            String sampleId, String x, String y, String customAttribute, int CancerStudyId)
+            throws DaoException {
 
-        if(!ClickHouseBulkLoader.isBulkLoad()){
+        if (!ClickHouseBulkLoader.isBulkLoad()) {
             throw new DaoException("You have to turn on ClickHouseBulkLoader in order to insert embedding data");
-        }else{
+        } else {
             ClickHouseBulkLoader.getClickHouseBulkLoader(TABLE).insertRecord(
                     InternalId, patientId, sampleId, x, y, customAttribute, Integer.toString(CancerStudyId)
             );

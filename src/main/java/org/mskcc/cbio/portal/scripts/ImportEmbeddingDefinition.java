@@ -15,7 +15,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-public class ImportEmbeddingDefinition extends ConsoleRunnable{
+public class ImportEmbeddingDefinition extends ConsoleRunnable {
 
     public static final String DELIMITER = "\t";
     public static final String EMBEDDING_ID_COLUMN_NAME = "EMBEDDING_ID";
@@ -41,10 +41,10 @@ public class ImportEmbeddingDefinition extends ConsoleRunnable{
         this.embeddingDefinitionFile = embeddingDefinitionFile;
     }
 
-    //TODO need to enoforce checks so fields place correctly in the database
-    public void importData() throws Exception{
+    // TODO need to enoforce checks so fields place correctly in the database
+    public void importData() throws Exception {
 
-        try(BufferedReader buff = new BufferedReader(new FileReader(embeddingDefinitionFile))) {
+        try (BufferedReader buff = new BufferedReader(new FileReader(embeddingDefinitionFile))) {
             String line = buff.readLine();
             String[] headerNames = splitFields(line);
             Map<String, Integer> headerIndexMap = makeHeaderIndexMap(headerNames);
@@ -56,7 +56,7 @@ public class ImportEmbeddingDefinition extends ConsoleRunnable{
             int reductionTechniqueIndex = findAndValidateReductionTechniqueColumn(headerIndexMap);
             int descriptionIndex = findAndValidateDescriptionColumn(headerIndexMap);
             ProgressMonitor.setCurrentMessage("Loading embedding definition(Metadata) into database...");
-            while((line = buff.readLine())!=null){
+            while ((line = buff.readLine()) != null) {
                 String[] fieldValues = getFieldValues(line, headerIndexMap);
 
 
@@ -68,14 +68,14 @@ public class ImportEmbeddingDefinition extends ConsoleRunnable{
                 String description = fieldValues[descriptionIndex].trim();
 
                 // Definition exists skip that line
-                if(DaoEmbeddingDefinition.checkDefinitionExists(embeddingId)){
+                if (DaoEmbeddingDefinition.checkDefinitionExists(embeddingId)) {
                     ProgressMonitor.logWarning("Embedding definition already exists, skipping: " + embeddingId);
                     continue;
                 }
 
                 // create and add to the database
                 DaoEmbeddingDefinition.addDatum(new EmbeddingDefinition(embeddingId,
-                        shortName,name,description,entityType,reductionTechnique));
+                        shortName, name, description, entityType, reductionTechnique));
             }
         }
     }
@@ -128,7 +128,7 @@ public class ImportEmbeddingDefinition extends ConsoleRunnable{
 
     private Map<String, Integer> makeHeaderIndexMap(String[] headerNames) {
         Map<String, Integer> headerIndexMap = new HashMap<String, Integer>();
-        for (int i= 0; i < headerNames.length; i++) {
+        for (int i = 0; i < headerNames.length; i++) {
             headerIndexMap.put(headerNames[i], i);
         }
         return headerIndexMap;
@@ -156,7 +156,7 @@ public class ImportEmbeddingDefinition extends ConsoleRunnable{
         String progName = "importEmbeddingDefinition";
         String description = "Import Embedding definition file";
 
-        try{
+        try {
             OptionParser parser = new OptionParser();
             OptionSpec<String> data = parser.accepts("data", "profile data file").withRequiredArg()
                     .describedAs("data_file.txt").ofType(String.class);
@@ -190,7 +190,7 @@ public class ImportEmbeddingDefinition extends ConsoleRunnable{
         }
     }
 
-    public static void main(String[] args){
+    public static void main(String[] args) {
         ConsoleRunnable runner = new ImportEmbeddingDefinition(args);
         runner.runInConsole();
     }

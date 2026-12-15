@@ -33,10 +33,9 @@ public class TestImportEmbeddingData extends IntegrationTestBase {
      * @throws DaoException
      */
     @Before
-    public void setUp() throws DaoException
-    {
+    public void setUp() throws DaoException {
         // new dummy study to simulate importing clinical data in empty study:
-        cancerStudy = new CancerStudy("testnew","testnew","testnew","brca",true);
+        cancerStudy = new CancerStudy("testnew", "testnew", "testnew", "brca", true);
         cancerStudy.setReferenceGenome("hg19");
         DaoCancerStudy.addCancerStudy(cancerStudy);
         // implicit test:
@@ -57,8 +56,8 @@ public class TestImportEmbeddingData extends IntegrationTestBase {
     public void importData() throws Exception {
         ProgressMonitor.setConsoleMode(false);
         String[] args = {
-                "--data","src/test/resources/data_embedding.txt",
-                "--meta","src/test/resources/meta_embedding.txt",
+                "--data", "src/test/resources/data_embedding.txt",
+                "--meta", "src/test/resources/meta_embedding.txt",
                 "--loadMode", "bulkLoad"
         };
 
@@ -97,8 +96,8 @@ public class TestImportEmbeddingData extends IntegrationTestBase {
     public void importData_overwriteExisting_doesNotDuplicateRows() throws Exception {
         ProgressMonitor.setConsoleMode(false);
         String[] args = {
-                "--data","src/test/resources/data_embedding.txt",
-                "--meta","src/test/resources/meta_embedding.txt",
+                "--data", "src/test/resources/data_embedding.txt",
+                "--meta", "src/test/resources/meta_embedding.txt",
                 "--loadMode", "bulkLoad"
         };
         new ImportEmbeddingData(args).run();
@@ -107,8 +106,8 @@ public class TestImportEmbeddingData extends IntegrationTestBase {
         // Re-running with --overwrite-existing must replace the previously loaded
         // rows for this definition, not pile duplicates on top of them.
         String[] overwriteArgs = {
-                "--data","src/test/resources/data_embedding.txt",
-                "--meta","src/test/resources/meta_embedding.txt",
+                "--data", "src/test/resources/data_embedding.txt",
+                "--meta", "src/test/resources/meta_embedding.txt",
                 "--loadMode", "bulkLoad",
                 "--overwrite-existing"
         };
@@ -121,8 +120,8 @@ public class TestImportEmbeddingData extends IntegrationTestBase {
     public void importData_unsupportedLoadMode_throws() throws Exception {
         ProgressMonitor.setConsoleMode(false);
         String[] args = {
-                "--data","src/test/resources/data_embedding.txt",
-                "--meta","src/test/resources/meta_embedding.txt",
+                "--data", "src/test/resources/data_embedding.txt",
+                "--meta", "src/test/resources/meta_embedding.txt",
                 "--loadMode", "directLoad"
         };
 

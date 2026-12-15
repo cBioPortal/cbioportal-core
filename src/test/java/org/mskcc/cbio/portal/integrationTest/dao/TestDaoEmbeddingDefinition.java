@@ -13,7 +13,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-
 @RunWith(SpringJUnit4ClassRunner.class)
 @ContextConfiguration(locations = { "classpath:/applicationContext-dao.xml" })
 public class TestDaoEmbeddingDefinition extends IntegrationTestBase {
@@ -41,7 +40,7 @@ public class TestDaoEmbeddingDefinition extends IntegrationTestBase {
     }
 
     @Test
-    public void getDefinitionId() throws DaoException{
+    public void getDefinitionId() throws DaoException {
         // insert into the database
         // get the id
         // assert that it is  equal
@@ -56,7 +55,7 @@ public class TestDaoEmbeddingDefinition extends IntegrationTestBase {
         DaoEmbeddingDefinition.addDatum(emb);
         // Hardcoded to 1 because only one definition is added, meaning the definition id will be one.
         // This assumption is based on how ClickHouseAutoIncrement works.
-        assertEquals(1,DaoEmbeddingDefinition.getDefinitionId(emb.getEmbeddingId()));
+        assertEquals(1, DaoEmbeddingDefinition.getDefinitionId(emb.getEmbeddingId()));
     }
 
     @Test
