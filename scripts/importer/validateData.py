@@ -323,6 +323,17 @@ class PortalInstance(object):
             else:
                 self.portal_version = portal_info_dict['portalVersion']
 
+    @classmethod
+    def without_portal_checks(cls):
+        """Create a fresh portal with reference-data checks disabled."""
+        return cls(portal_info_dict=None,
+                   cancer_type_dict=None,
+                   hugo_entrez_map=None,
+                   alias_entrez_map=None,
+                   gene_set_list=None,
+                   gene_panel_list=None,
+                   geneset_version=None)
+
     @property
     def species(self):
         return self.__species
@@ -382,7 +393,7 @@ class Validator(object):
         :param study_dir: the path at which the study files can be found
         :param meta_dict: dictionary of fields found in corresponding meta file
                          (such as stable id and data file name)
-        :param portal_instance: a PortalInstance object for which to validate
+        :param portal_instance: a PortalInstance, or None to skip portal checks
         :param logger: logger instance for writing the log messages
         :param relaxed_mode: relaxes validation of headerless clinical data to
                             prevent fast-failing
@@ -397,7 +408,8 @@ class Validator(object):
         self.headerWritten = False
         # This one is set to True if file could be parsed/read until the end (happens in onComplete)
         self.fileCouldBeParsed = False
-        self.portal = portal_instance
+        self.portal = (portal_instance if portal_instance is not None
+                       else PortalInstance.without_portal_checks())
         self.logger = CombiningLoggerAdapter(
             logger,
             extra={'filename_': self.filename})
@@ -407,10 +419,6 @@ class Validator(object):
         self.strict_maf_checks = strict_maf_checks
         self.fill_in_attr_defs = False
         self.unique_col_data = {}
-
-    @property
-    def strict_mode(self):
-        return self.portal is not None and self.portal.strict_mode
 
     def validate(self):
         """Validate the data file."""
@@ -438,7 +446,7 @@ class Validator(object):
 
         # Reuse this mandatory scan for generator-compatible case membership.
         collector = (StagingCaseCollector(Path(self.filename).name)
-                     if self.strict_mode and
+                     if self.portal.strict_mode and
                      Path(self.filename).name.lower() in configured_staging_filenames() else None)
         self.generated_case_members = None
         # Validate whether the file is correct UTF-8
@@ -1085,8 +1093,8 @@ class FeaturewiseFileValidator(Validator):
         # skip line with an error if the feature was encountered before
         if feature_id in self._feature_id_lines:
             self.logger.log(
-                self.DUPLICATE_FEATURE_LEVEL if self.strict_mode else logging.WARNING,
-                self.DUPLICATE_FEATURE_MESSAGE if self.strict_mode else
+                self.DUPLICATE_FEATURE_LEVEL if self.portal.strict_mode else logging.WARNING,
+                self.DUPLICATE_FEATURE_MESSAGE if self.portal.strict_mode else
                 FeaturewiseFileValidator.DUPLICATE_FEATURE_MESSAGE,
                 extra={
                     'line_number': self.line_number,
@@ -1239,7 +1247,7 @@ class CNAValidator(GenewiseFileValidator):
         if gene_symbol is not None:
             if '|' in gene_symbol:
                 gene_symbol, __ = gene_symbol.split('|', maxsplit=1)
-        if self.strict_mode and entrez_id is not None:
+        if self.portal.strict_mode and entrez_id is not None:
             normalized = entrez_id.lstrip('0') or '0'
             if not re.fullmatch(r'[0-9]+', entrez_id) or normalized == '0':
                 self.logger.error('Invalid CNA Entrez gene id; this row would not be loaded. '
@@ -2846,7 +2854,7 @@ class SampleClinicalValidator(ClinicalValidator):
     def checkLine(self, data):
         """Check the values in a line of data."""
         super(SampleClinicalValidator, self).checkLine(data)
-        if self.strict_mode:
+        if self.portal.strict_mode:
             check_oncotree_row(
                 self.cols, data, self.portal.oncotree, self.logger, self.line_number)
         for col_index, col_name in enumerate(self.cols):
@@ -5994,13 +6002,7 @@ def main_validate(args):
 
     # load portal-specific information
     if args.no_portal_checks:
-        portal_instance = PortalInstance(portal_info_dict=None,
-                                         cancer_type_dict=None,
-                                         hugo_entrez_map=None,
-                                         alias_entrez_map=None,
-                                         gene_set_list=None,
-                                         gene_panel_list=None,
-                                         geneset_version =None)
+        portal_instance = PortalInstance.without_portal_checks()
     elif args.portal_info_dir:
         portal_instance = load_portal_info(args.portal_info_dir, logger,
                                            offline=True)

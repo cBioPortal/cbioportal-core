@@ -97,6 +97,19 @@ class StrictModeTests(fixtures.PostClinicalDataFileTestCase):
                         logger.removeHandler(handler)
                         handler.close()
 
+    def test_cna_without_a_portal_preserves_the_supplied_entrez_id(self):
+        # GIVEN a direct caller without portal reference data.
+        validator = validateData.CNADiscreteValidator(
+            'test_data', {'data_filename': 'data_cna_duplicate_gene.txt'},
+            None, self.logger, False, False)
+
+        # WHEN the file supplies both a symbol and a zero-padded identifier.
+        gene_id = validator.checkGeneIdentification(gene_symbol='TP53', entrez_id='007157')
+
+        # THEN neither portal lookup nor strict normalization changes the identifier.
+        self.assertEqual('007157', gene_id)
+        self.assertEqual([], self.get_log_records())
+
     def test_invalid_cna_identifier_policy_is_opt_in(self):
         for strict in (False, True):
             for identifier in ('-1', '2147483648'):
