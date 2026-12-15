@@ -218,17 +218,14 @@ public class NormalizeExpressionLevels{
         SAMPLES = SAMPLES-normalSamples.size()-firstSamplePosition;
         LOG.info(file+":  "+SAMPLES+" SAMPLES ("+normalSamples.size()+" normals)");
 
-        // discards second line from expr file: it should be: "Composite Element REF  signal   ... "
-        // TODO: check that 2nd line does not contain data
-        in.readLine();
-
         String line;
         int genes = 0;
         int genesWithValidScores = 0;
         int genesFound=0;
         int rowsWithSomeDiploidCases = 0;
 
-        // process expression file
+        // process expression file. The "Composite Element REF  signal  ..." line that follows the
+        // header in TCGA files does not resolve to a gene, so it is skipped like any unknown gene.
         while((line = in.readLine())!=null) {
             outputLine.clear();
 
@@ -268,7 +265,7 @@ public class NormalizeExpressionLevels{
 
                     for (int k =0;k<zscores.length;k++) {
                         // Double.NaN indicates an invalid expression value
-                        if (zscores[k] != Double.NaN) {
+                        if (!Double.isNaN(zscores[k])) {
                             // limit precision
                             outputLine.add( String.format( Locale.US, "%.4f", zscores[k] ) ); 
                         } else {
