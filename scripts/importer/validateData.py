@@ -4578,6 +4578,7 @@ class GsvaWiseFileValidator(MultipleDataFileValidator, metaclass=ABCMeta):
     prior_validated_feature_ids = None
     prior_validated_header = None
     REQUIRED_HEADERS = ['geneset_id']
+    NULL_VALUES = ["NA"]
 
     @staticmethod
     def get_prior_validated_header():
@@ -4607,6 +4608,23 @@ class GsvaWiseFileValidator(MultipleDataFileValidator, metaclass=ABCMeta):
     def get_message_features_do_not_match(cls):
         return "Gene sets column in score and p-value file are not equal. The same set of gene sets should be used in the score and p-value files for this study. Please ensure that all gene set id's of one file are present in the other gene set data file."
 
+    def parseNumber(self, value, col_index):
+        """Return the number in a sample column, or None if there is none.
+
+        Log an error if the value is neither a number nor a missing value.
+        """
+        stripped_value = value.strip()
+        # checkLine() has already logged an error for blank cells
+        if stripped_value == '' or stripped_value in self.NULL_VALUES:
+            return None
+        if not self.checkFloat(stripped_value) or math.isnan(float(stripped_value)):
+            self.logger.error("Value is neither a real number nor " + ', '.join(self.NULL_VALUES),
+                              extra={'line_number': self.line_number,
+                                     'column_number': col_index + 1,
+                                     'cause': value})
+            return None
+        return float(stripped_value)
+
 
 class GsvaScoreValidator(GsvaWiseFileValidator):
 
@@ -4617,8 +4635,8 @@ class GsvaScoreValidator(GsvaWiseFileValidator):
     # Score must be between -1 and 1
     def checkValue(self, value, col_index):
         """Check a value in a sample column."""
-        stripped_value = float(value.strip())
-        if stripped_value < -1 or stripped_value > 1:
+        score = self.parseNumber(value, col_index)
+        if score is not None and (score < -1 or score > 1):
             self.logger.error("Value is not between -1 and 1, and therefore not "
                               "a valid GSVA score",
                               extra={'line_number': self.line_number,
@@ -4635,8 +4653,8 @@ class GsvaPvalueValidator(GsvaWiseFileValidator):
     # Score must be between -0 and 1
     def checkValue(self, value, col_index):
         """Check a value in a sample column."""
-        stripped_value = float(value.strip())
-        if stripped_value <= 0 or stripped_value > 1:
+        pvalue = self.parseNumber(value, col_index)
+        if pvalue is not None and (pvalue <= 0 or pvalue > 1):
             self.logger.error("Value is not between 0 and 1, and therefore not a valid p-value",
                               extra={'line_number': self.line_number,
                                      'column_number': col_index + 1,

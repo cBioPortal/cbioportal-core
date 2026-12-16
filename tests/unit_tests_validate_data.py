@@ -1064,6 +1064,30 @@ class FeatureWiseValuesTestCase(PostClinicalDataFileTestCase):
         self.assertEqual('-0.00000000000000005', record.cause)
         return
 
+    def _check_gsva_missing_values(self, filename, validator_class):
+        """Expect NA to be accepted and other non-numbers to be reported."""
+        _resetMultipleFileHandlerClassVars()
+        self.addCleanup(_resetMultipleFileHandlerClassVars)
+        self.logger.setLevel(logging.ERROR)
+        record_list = self.validate(filename, validator_class)
+        self.assertEqual(
+            [(3, 3, 'n.a.'), (3, 4, 'NaN')],
+            [(record.line_number, record.column_number, record.cause)
+             for record in record_list])
+        for record in record_list:
+            self.assertEqual(logging.ERROR, record.levelno)
+            self.assertIn('neither a real number nor NA', record.getMessage())
+
+    def test_missing_values_gsva_scores(self):
+        """Test if NA is a valid GSVA score, unlike other non-numeric values."""
+        self._check_gsva_missing_values('data_gsva_scores_missing_values.txt',
+                                        validateData.GsvaScoreValidator)
+
+    def test_missing_values_gsva_pvalues(self):
+        """Test if NA is a valid GSVA p-value, unlike other non-numeric values."""
+        self._check_gsva_missing_values('data_gsva_pvalues_missing_values.txt',
+                                        validateData.GsvaPvalueValidator)
+
     def test_missing_column_gsva(self):
         #Test if an error is issued if the score and pvalue tables do not have same header
         self.logger.setLevel(logging.ERROR)
