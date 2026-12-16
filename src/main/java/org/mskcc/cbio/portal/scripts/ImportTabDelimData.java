@@ -609,12 +609,20 @@ public class ImportTabDelimData {
         } else {
             // none of the matched genes are type "miRNA"
             if (genes.size() == 1) {
-                // Store all values per gene:
-                recordStored = this.geneticAlterationImporter.store(values, genes.get(0), geneSymbol);
-                //only add extra CNA related records if the step above worked, otherwise skip:
-                if (recordStored && isDiscretizedCnaProfile) {
-                    long entrezGeneId = genes.get(0).getEntrezGeneId();
-                    CnaUtil.storeCnaEvents(existingCnaEvents, composeCnaEventsToAdd(values, entrezGeneId));
+                if (isDiscretizedCnaProfile) {
+                    // temporary solution -- change partial deletion back to full deletion.
+                    changePartialDeletionsIntoHomozygousDeletions(values);
+                    // Store all values per gene
+                    recordStored = this.geneticAlterationImporter.store(values, genes.get(0), geneSymbol);
+                    //only add extra CNA related records if the step above worked, otherwise skip:
+                    if (recordStored) {
+                        long entrezGeneId = genes.get(0).getEntrezGeneId();
+                        CnaUtil.storeCnaEvents(existingCnaEvents, composeCnaEventsToAdd(values, entrezGeneId));
+                    }
+                } else {
+                    // for other kinds of profiles (continuous cna, expression, methylation, generic assay...)
+                    // Store all values per gene
+                    recordStored = this.geneticAlterationImporter.store(values, genes.get(0), geneSymbol);
                 }
             } else {
                 if (isRppaProfile) { // for protein data, duplicate the data
@@ -629,6 +637,14 @@ public class ImportTabDelimData {
             }
         }
         return recordStored;
+    }
+
+    private void changePartialDeletionsIntoHomozygousDeletions(String[] values) {
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(CNA_VALUE_PARTIAL_DELETION)) {
+                values[i] = CNA_VALUE_HOMOZYGOUS_DELETION;
+            }
+        }
     }
 
     private boolean saveRppaValues(String[] values, boolean recordStored, List<CanonicalGene> genes, String geneSymbol) throws DaoException {
@@ -671,17 +687,9 @@ public class ImportTabDelimData {
     private List<CnaEvent> composeCnaEventsToAdd(String[] values, long entrezGeneId) {
         List<CnaEvent> cnaEventsToAdd = new ArrayList<CnaEvent>();
         for (int i = 0; i < values.length; i++) {
-
-            // temporary solution -- change partial deletion back to full deletion.
-            if (values[i].equals(CNA_VALUE_PARTIAL_DELETION)) {
-                values[i] = CNA_VALUE_HOMOZYGOUS_DELETION;
-            }
-            if (values[i].equals(CNA_VALUE_AMPLIFICATION)
-                    // || values[i].equals(CNA_VALUE_GAIN)  >> skipping GAIN, ZERO, HEMIZYGOUS_DELETION to minimize size of dataset in DB
-                    // || values[i].equals(CNA_VALUE_ZERO)
-                    // || values[i].equals(CNA_VALUE_HEMIZYGOUS_DELETION)
-                    || values[i].equals(CNA_VALUE_HOMOZYGOUS_DELETION)
-            ) {
+            // skipping GAIN, ZERO, HEMIZYGOUS_DELETION {1,0,-1} values to minimize size of dataset in DB
+            // note: any CNA_VALUE_PARTIAL_DELETION values {-1.5} have already been changed to HOMOZYGOUS_DELETION
+            if (values[i].equals(CNA_VALUE_AMPLIFICATION) || values[i].equals(CNA_VALUE_HOMOZYGOUS_DELETION)) {
                 Integer sampleId = orderedSampleList.get(i);
                 CnaEvent cnaEvent = new CnaEvent(sampleId, geneticProfileId, entrezGeneId, Short.parseShort(values[i]));
                 //delayed add:
