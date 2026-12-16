@@ -54,10 +54,18 @@ def rebuild_derived_tables(derived_table_sql_filepath=None):
 # preamble used by populate_derived_tables.sql, before any session-dependent
 # statements. Restore its numeric SETs and leave all completed writes alone.
 def _discovery_retry_sql(sql, result):
-    if result.returncode != 236:
+    # ClickHouse Cloud 26.8 reports the same wait as TIMEOUT_EXCEEDED.
+    # Other code 159 errors can happen after execution has already started.
+    messages = {
+        236: r"Timeout, interrupting no-future-parts discovery\. \(ABORTED\)",
+        159: (r"Timed out after \d+ ms waiting for a virtual parts state without future parts "
+              r"in partition all\. \(TIMEOUT_EXCEEDED\)"),
+    }
+    message = messages.get(result.returncode)
+    if not message:
         return None
     failure = re.search(
-        r"^Code: 236\.[^\n]*Timeout, interrupting no-future-parts discovery\. \(ABORTED\)[^\n]*\n"
+        rf"^Code: {result.returncode}\.[^\n]*{message}[^\n]*\n"
         r"\(query: (OPTIMIZE TABLE \w+ FINAL;)\)\s*\Z", result.stderr, re.MULTILINE)
     if not failure:
         return None
@@ -99,7 +107,9 @@ def execute_clickhouse_sql(sql_filepath, ch_props):
         '--send_logs_level=information'
     ]
     sql = Path(sql_filepath).read_text(encoding='utf-8')
-    for delay in (30, 60, 120, None):
+    # Standby mutations can keep parts busy for 10-12 minutes after a clone.
+    # Bound retries to 12.5 minutes of backoff plus the server-side waits.
+    for delay in (30, 60, 120, 240, 300, None):
         try:
             result = subprocess.run(cmd, input=sql, capture_output=True, text=True)
         except FileNotFoundError:

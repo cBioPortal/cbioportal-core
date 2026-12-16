@@ -31,10 +31,36 @@ class DerivedOptimizeRetry(unittest.TestCase):
         self.assertEqual([SQL, SET + TAIL], [call.kwargs['input'] for call in self.run_client.call_args_list])
         self.sleep.assert_called_once_with(30)
 
+    def test_resumes_after_virtual_parts_timeout_on_clickhouse_cloud(self):
+        # GIVEN the ClickHouse 26.8 error after earlier statements succeeded
+        timeout = CompletedProcess([], 159, stderr=(
+            'Code: 159. DB::Exception: Received from example:9440. DB::Exception: '
+            'Timed out after 30000 ms waiting for a virtual parts state without future parts '
+            'in partition all. (TIMEOUT_EXCEEDED)\n(query: ' + OPT + ')\n'))
+
+        # WHEN
+        self.execute(SQL, [timeout, CompletedProcess([], 0)])
+
+        # THEN the retry restores settings and skips the completed truncate
+        self.assertEqual([SQL, SET + TAIL], [call.kwargs['input'] for call in self.run_client.call_args_list])
+        self.sleep.assert_called_once_with(30)
+
+    def test_other_timeouts_do_not_retry_an_optimize(self):
+        # GIVEN a different failure with the same code and SQL
+        timeout = CompletedProcess([], 159, stderr=(
+            'Code: 159. DB::Exception: Timed out waiting for a lock. (TIMEOUT_EXCEEDED)\n'
+            '(query: ' + OPT + ')\n'))
+
+        # WHEN / THEN
+        with self.assertRaisesRegex(RuntimeError, 'exit 159'):
+            self.execute(SQL, [timeout])
+        self.sleep.assert_not_called()
+
     def test_exhaustion_is_failure(self):
         with self.assertRaisesRegex(RuntimeError, 'exit 236'):
-            self.execute(SQL, [ERROR] * 4)
-        self.assertEqual(self.run_client.call_count, 4)
+            self.execute(SQL, [ERROR] * 6)
+        self.assertEqual(self.run_client.call_count, 6)
+        self.assertEqual([delay.args[0] for delay in self.sleep.call_args_list], [30, 60, 120, 240, 300])
 
     def test_ambiguous_or_session_dependent_script_and_other_errors_fail_closed(self):
         for sql, error in [(SQL + OPT, ERROR), ('USE other;\n' + SQL, ERROR),
