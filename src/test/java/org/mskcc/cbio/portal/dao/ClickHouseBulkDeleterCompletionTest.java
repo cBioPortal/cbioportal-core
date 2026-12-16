@@ -25,6 +25,8 @@ public class ClickHouseBulkDeleterCompletionTest {
     private final List<String> events = new ArrayList<>();
     private String[] reportedHosts = {"a", "b"};
     private long[] remaining = {0, 0};
+    private String[] mutationHosts = {"a", "b"};
+    private long[] pendingMutations = {0, 0};
     private boolean leftover;
     private boolean failDelete;
     private boolean failRecovery;
@@ -46,6 +48,15 @@ public class ClickHouseBulkDeleterCompletionTest {
                 }
                 if (sql.contains("AS table_exists") || sql.contains("AS total_rows"))
                     return result(new String[]{"a", "b"}, new long[]{1, 1});
+                if (sql.contains("'system', 'mutations'")) {
+                    events.add("MUTATIONS");
+                    assertTrue(sql.contains("database = currentDatabase()"));
+                    assertTrue(sql.contains("table = 'test_target'"));
+                    assertTrue(sql.contains("is_done = 0"));
+                    assertTrue(sql.contains("position(command, 'staging_delete_for_table_test_target_column_id')"));
+                    assertTrue(sql.contains("skip_unavailable_shards = 0"));
+                    return result(mutationHosts, pendingMutations);
+                }
                 if (sql.contains("GLOBAL IN")) {
                     deletionChecks++;
                     events.add("CHECK");
@@ -103,6 +114,27 @@ public class ClickHouseBulkDeleterCompletionTest {
     }
 
     @Test
+    public void keepsStagingIdsUntilTheLastReplicaFinishesTheMutation() throws Exception {
+        // GIVEN the rows are gone, but one replica still needs the staging table
+        pendingMutations = new long[]{0, 1};
+
+        // WHEN / THEN the delete is incomplete until both mutations finish
+        assertFalse(deletionIsComplete());
+        pendingMutations = new long[]{0, 0};
+        assertTrue(deletionIsComplete());
+    }
+
+    @Test
+    public void missingMutationReportDoesNotAuthorizeCleanup() throws Exception {
+        // GIVEN only one of the two replicas reported mutation state
+        mutationHosts = new String[]{"a"};
+        pendingMutations = new long[]{0};
+
+        // WHEN / THEN
+        assertFalse(deletionIsComplete());
+    }
+
+    @Test
     public void deleteReturnsOnceAcceptedAndEveryReplicaIsCheckedBeforeDrop() throws Exception {
         // GIVEN a pending delete and no staging table left over from an earlier run
         ClickHouseBulkDeleter.getBulkDeleter("test_target", "id").addId(2);
@@ -119,7 +151,8 @@ public class ClickHouseBulkDeleterCompletionTest {
         int finalDropAt = events.lastIndexOf("DROP");
         assertTrue(deleteAt < events.lastIndexOf("CHECK"));
         assertTrue(events.lastIndexOf("CHECK") < finalDropAt);
-        assertTrue(deleteAt < finalDropAt);
+        assertTrue(deleteAt < events.lastIndexOf("MUTATIONS"));
+        assertTrue(events.lastIndexOf("MUTATIONS") < finalDropAt);
     }
 
     @Test
