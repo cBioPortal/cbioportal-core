@@ -427,8 +427,6 @@ public class ClickHouseBulkDeleter {
                     CONFIRM_DELETE_DATA_MAX_RETRY_SECONDS);
             throw new DaoException(exceptionMessageString);
         }
-        // TODO: if condition fails a few times, we might start checking whether any
-        // mutations are still in progress -- if not, stop waiting and fail early
     }
 
     private void confirmLeftoverDeletionIsComplete() throws DaoException {
@@ -484,7 +482,24 @@ public class ClickHouseBulkDeleter {
                 + "FROM clusterAllReplicas('default', 'system', 'one')) GROUP BY host "
                 + "SETTINGS skip_unavailable_shards = 0",
                 targetTable, idColumn, stagingTable);
-        return allReplicasReportExpectedResult(query, "record_count",
+        if (!allReplicasReportExpectedResult(query, "record_count",
+                AllReplicaTestType.EXPECTED_VALUE, AllReplicaCriterionType.LONG, 0L)) {
+            return false;
+        }
+
+        // Matching rows can disappear before ClickHouse processes the last part.
+        // That part still evaluates the DELETE subquery and needs the staging table.
+        String mutations = String.format(
+                "SELECT host, sum(pending) AS pending FROM ("
+                + "SELECT hostname() AS host, count() AS pending "
+                + "FROM clusterAllReplicas('default', 'system', 'mutations') "
+                + "WHERE database = currentDatabase() AND table = '%s' AND is_done = 0 "
+                + "AND position(command, '%s') > 0 GROUP BY host "
+                + "UNION ALL SELECT hostname() AS host, toUInt64(0) AS pending "
+                + "FROM clusterAllReplicas('default', 'system', 'one')) GROUP BY host "
+                + "SETTINGS skip_unavailable_shards = 0",
+                targetTable, stagingTable);
+        return allReplicasReportExpectedResult(mutations, "pending",
                 AllReplicaTestType.EXPECTED_VALUE, AllReplicaCriterionType.LONG, 0L);
     }
 
