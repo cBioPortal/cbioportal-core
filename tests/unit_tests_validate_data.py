@@ -2063,6 +2063,19 @@ class MutationsSpecialCasesTestCase(PostClinicalDataFileTestCase):
             self.assertEqual(record.levelno, logging.ERROR)
             self.assertEqual(record.getMessage(), 'Namespace defined but MAF is missing required column.')
 
+    def test_non_numeric_gene_positions(self):
+        self.logger.setLevel(logging.ERROR)
+        record_list = self.validate(
+            "mutations/data_mutations_non_numeric_positions.maf",
+            validateData.MutationsExtendedValidator,
+            extra_meta_fields={"swissprot_identifier": "name"})
+        self.assertEqual(4, len(record_list))
+        self.assertIn("The start position of this variant is not an integer", record_list[0].getMessage())
+        self.assertIn("The end position of this variant is not an integer", record_list[1].getMessage())
+        self.assertIn("The start position of this variant is not an integer", record_list[2].getMessage())
+        self.assertIn("The end position of this variant is not an integer", record_list[3].getMessage())
+
+
 class StructuralVariantValidationTestCase(PostClinicalDataFileTestCase):
     """Tests for the various validations of data in structural variant data files."""
 

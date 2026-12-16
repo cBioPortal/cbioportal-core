@@ -1863,9 +1863,12 @@ class MutationsExtendedValidator(CustomDriverAnnotationValidator, CustomNamespac
             if data[self.cols.index('Start_Position')].strip() == '' or data[self.cols.index('Start_Position')] == 'NA' or data[self.cols.index('End_Position')].strip() == '' or data[self.cols.index('End_Position')] == 'NA':
                 positions = False
             else:
-                positions = True
-                start_pos = float(data[self.cols.index('Start_Position')].strip('\'').strip('\"'))
-                end_pos = float(data[self.cols.index('End_Position')].strip('\'').strip('\"'))
+                try:
+                    start_pos = float(data[self.cols.index('Start_Position')].strip(chr(39)).strip(chr(34)))
+                    end_pos = float(data[self.cols.index('End_Position')].strip(chr(39)).strip(chr(34)))
+                    positions = True
+                except ValueError:
+                    positions = False
         if 'Variant_Type' in self.cols:
             variant_type = data[self.cols.index('Variant_Type')].strip()
 
