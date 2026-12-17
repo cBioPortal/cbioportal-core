@@ -34,35 +34,47 @@ import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 @ContextConfiguration(locations = {"classpath:/applicationContext-dao.xml"})
 public class TestDaoGeneset extends IntegrationTestBase {
 
-    private static final int GSVA_PROFILE_ID = 990001;
-    private static final int OTHER_PROFILE_ID = 2;
+    // both belong to study_tcga_pub in seed_mini.sql
+    private static final int GSVA_SCORES_PROFILE_ID = 11;
+    private static final int GSVA_PVALUES_PROFILE_ID = 12;
 
-    private static final List<String> TABLES = List.of(
+    private static final String GSVA_PROFILE_IDS = "(" + GSVA_SCORES_PROFILE_ID + ", " + GSVA_PVALUES_PROFILE_ID + ")";
+
+    /** Everything that belongs to gene sets, as a table with a condition. */
+    private static final List<String> GENESET_ROWS = List.of(
             "geneset",
             "geneset_gene",
             "geneset_hierarchy_node",
             "geneset_hierarchy_leaf",
-            "genetic_entity",
-            "genetic_profile",
-            "genetic_profile_link",
-            "genetic_profile_samples",
-            "genetic_alteration",
-            "sample_profile");
+            "genetic_entity WHERE entity_type = 'GENESET'",
+            "genetic_profile WHERE genetic_alteration_type = 'GENESET_SCORE'",
+            "genetic_profile_link WHERE referred_genetic_profile_id IN " + GSVA_PROFILE_IDS,
+            "genetic_profile_samples WHERE genetic_profile_id IN " + GSVA_PROFILE_IDS,
+            "genetic_alteration WHERE genetic_profile_id IN " + GSVA_PROFILE_IDS,
+            "sample_profile WHERE genetic_profile_id IN " + GSVA_PROFILE_IDS);
+
+    private static final List<String> OTHER_ROWS = List.of(
+            "genetic_entity WHERE entity_type != 'GENESET'",
+            "genetic_profile WHERE genetic_alteration_type != 'GENESET_SCORE'",
+            "genetic_profile_samples WHERE genetic_profile_id NOT IN " + GSVA_PROFILE_IDS,
+            "genetic_alteration WHERE genetic_profile_id NOT IN " + GSVA_PROFILE_IDS,
+            "sample_profile WHERE genetic_profile_id NOT IN " + GSVA_PROFILE_IDS);
 
     @Test
-    public void deleteAllRecordsRestoresTheDatabaseWithoutGenesets() throws Exception {
+    public void deleteAllRecordsRemovesEverythingThatBelongsToGenesets() throws Exception {
         ProgressMonitor.setConsoleMode(false);
-        Map<String, Long> countsWithoutGenesets = countRows();
-
         importGenesetsWithScores();
-        Map<String, Long> countsWithGenesets = countRows();
-        for (String table : TABLES) {
-            assertNotEquals(table, countsWithoutGenesets.get(table), countsWithGenesets.get(table));
+        for (String rows : GENESET_ROWS) {
+            assertNotEquals(rows, 0, countRows(rows));
         }
+        Map<String, Long> otherRowsBefore = countOtherRows();
 
         DaoGeneset.deleteAllRecords();
 
-        assertEquals(countsWithoutGenesets, countRows());
+        for (String rows : GENESET_ROWS) {
+            assertEquals(rows, 0, countRows(rows));
+        }
+        assertEquals(otherRowsBefore, countOtherRows());
     }
 
     private static void importGenesetsWithScores() throws Exception {
@@ -71,34 +83,31 @@ public class TestDaoGeneset extends IntegrationTestBase {
         ImportGenesetHierarchy.importData(
                 new File("src/test/resources/genesets/unit-test-geneset-hierarchy_tree.yaml"), false);
         int genesetEntityId = DaoGeneset.getGenesetByExternalId("UNITTEST_GENESET8").getGeneticEntityId();
-        execute("INSERT INTO genetic_profile (genetic_profile_id, stable_id, cancer_study_id, "
-                + "genetic_alteration_type, datatype, name) VALUES ("
-                + GSVA_PROFILE_ID + ", 'study_tcga_pub_gsva_scores', 1, 'GENESET_SCORE', 'GSVA-SCORE', 'GSVA scores')");
         execute("INSERT INTO genetic_profile_link (referring_genetic_profile_id, referred_genetic_profile_id, "
-                + "reference_type) VALUES (" + OTHER_PROFILE_ID + ", " + GSVA_PROFILE_ID + ", 'STATISTIC')");
-        execute("INSERT INTO genetic_profile_samples (genetic_profile_id, ordered_sample_list) VALUES ("
-                + GSVA_PROFILE_ID + ", '1,')");
+                + "reference_type) VALUES (" + GSVA_PVALUES_PROFILE_ID + ", " + GSVA_SCORES_PROFILE_ID
+                + ", 'STATISTIC')");
         execute("INSERT INTO genetic_alteration (genetic_profile_id, genetic_entity_id, `values`) VALUES ("
-                + GSVA_PROFILE_ID + ", " + genesetEntityId + ", '0.5,')");
-        execute("INSERT INTO sample_profile (sample_id, genetic_profile_id) VALUES (1, " + GSVA_PROFILE_ID + ")");
+                + GSVA_SCORES_PROFILE_ID + ", " + genesetEntityId + ", '0.5,')");
+        execute("INSERT INTO sample_profile (sample_id, genetic_profile_id) VALUES (1, "
+                + GSVA_SCORES_PROFILE_ID + ")");
     }
 
-    private static Map<String, Long> countRows() {
-        return TABLES.stream().collect(Collectors.toMap(Function.identity(), TestDaoGeneset::countRows));
+    private static Map<String, Long> countOtherRows() {
+        return OTHER_ROWS.stream().collect(Collectors.toMap(Function.identity(), TestDaoGeneset::countRows));
     }
 
-    private static long countRows(String table) {
+    private static long countRows(String tableWithCondition) {
         Connection connection = null;
         PreparedStatement statement = null;
         ResultSet resultSet = null;
         try {
             connection = JdbcUtil.getDbConnection(TestDaoGeneset.class);
-            statement = connection.prepareStatement("SELECT count(*) FROM " + table);
+            statement = connection.prepareStatement("SELECT count(*) FROM " + tableWithCondition);
             resultSet = statement.executeQuery();
             resultSet.next();
             return resultSet.getLong(1);
         } catch (SQLException e) {
-            throw new IllegalStateException("Could not count the rows of " + table, e);
+            throw new IllegalStateException("Could not count the rows of " + tableWithCondition, e);
         } finally {
             JdbcUtil.closeAll(TestDaoGeneset.class, connection, statement, resultSet);
         }
