@@ -89,9 +89,8 @@ public class DaoGenesetHierarchyNode {
 	}
 
     /**
-     * Deletes all records from 'geneset_hierarchy_node' table in database.
-     * This also deletes all records from related 'geneset_hierarchy_leaf' table, via ON DELETE CASCADE
-     * constraint in DB.
+     * Deletes all records from the 'geneset_hierarchy_node' table in database and from the
+     * 'geneset_hierarchy_leaf' table, which refers to it.
      *
      * @throws DaoException 
      */   
@@ -101,6 +100,9 @@ public class DaoGenesetHierarchyNode {
         ResultSet resultSet = null;
         try {
         	connection = JdbcUtil.getDbConnection(DaoGenesetHierarchyNode.class);
+        	preparedStatement = connection.prepareStatement("TRUNCATE TABLE geneset_hierarchy_leaf");
+        	preparedStatement.executeUpdate();
+        	preparedStatement.close();
         	preparedStatement = connection.prepareStatement("TRUNCATE TABLE geneset_hierarchy_node");
         	preparedStatement.executeUpdate();
         } catch (SQLException e) {
