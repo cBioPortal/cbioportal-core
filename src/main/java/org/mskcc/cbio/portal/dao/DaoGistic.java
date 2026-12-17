@@ -82,48 +82,26 @@ public class DaoGistic {
         }
     }
 
-    /**
-     * Helper function for addGistic.  Adds the genes in the ROI to the database (gistic_to_genes)
-     * @param gistic
-     * @throws SQLException
-     * @throws DaoException
-     */
-    private static void addGisticGenes(Gistic gistic, Connection con) throws DaoException {
+    /** Write one region at a time so ClickHouse fetches column metadata once per region. */
+    static void addGisticGenes(Gistic gistic, Connection con) throws DaoException {
         ArrayList<CanonicalGene> genes = gistic.getGenes_in_ROI();
-        PreparedStatement pstmt;
+        if (genes.isEmpty()) {
+            throw new DaoException("No genes associated with given gistic");
+        }
 
-        try {
-            if (!genes.isEmpty()) {
-                for (CanonicalGene g : genes) {
-
-                    // EntrezId = -1 if it does not exist in the gene table
-                    // if this is the case, we are going to simply skip over this gene
-                    if (g.getEntrezGeneId() != -1) {
-                    pstmt = con.prepareStatement
-                            ("INSERT INTO gistic_to_gene (`gistic_roi_id`," +
-                                    "`entrez_gene_id`)" +
-                                    "VALUES (?,?)");
-
-                    pstmt.setInt(1, gistic.getInternalId());
-                    pstmt.setLong(2, g.getEntrezGeneId());
-
-                    pstmt.executeUpdate();
-                    }
-
-                    else {
-                        throw new DaoException("gene not found, skipping: " + g);
-                    }
+        try (PreparedStatement insert = con.prepareStatement(
+                "INSERT INTO gistic_to_gene (`gistic_roi_id`, `entrez_gene_id`) VALUES (?,?)")) {
+            for (CanonicalGene gene : genes) {
+                if (gene.getEntrezGeneId() == -1) {
+                    throw new DaoException("gene not found, skipping: " + gene);
                 }
-            } else {
-                throw new DaoException("No genes associated with given gistic");
+                insert.setInt(1, gistic.getInternalId());
+                insert.setLong(2, gene.getEntrezGeneId());
+                insert.addBatch();
             }
-
+            insert.executeBatch();
         } catch (SQLException e) {
-
-            if (log.isDebugEnabled()) {
-                log.debug(e + " : " + genes);
-            }
-
+            log.debug("Failed to insert GISTIC genes for region {}", gistic.getInternalId(), e);
             throw new DaoException(e);
         }
     }
