@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 import org.mskcc.cbio.portal.model.CanonicalGene;
 import org.mskcc.cbio.portal.model.Geneset;
 import org.mskcc.cbio.portal.model.shared.EntityType;
+import org.mskcc.cbio.portal.model.shared.GeneticAlterationType;
 import org.mskcc.cbio.portal.model.shared.GeneticEntity;
 import org.mskcc.cbio.portal.scripts.ImportGenesetData;
 import org.mskcc.cbio.portal.util.ProgressMonitor;
@@ -228,7 +229,8 @@ public class DaoGeneset {
         ResultSet rs = null;
         try {
             con = JdbcUtil.getDbConnection(DaoGeneset.class);
-            pstmt = con.prepareStatement("SELECT id FROM genetic_entity WHERE entity_type = 'geneset'");
+            pstmt = con.prepareStatement("SELECT id FROM genetic_entity WHERE entity_type = ?");
+            pstmt.setString(1, EntityType.GENESET.name());
             rs = pstmt.executeQuery();
             
             Set<Long> geneticEntities = new HashSet<Long>();
@@ -312,7 +314,8 @@ public class DaoGeneset {
         ResultSet rs = null;
         try {
             con = JdbcUtil.getDbConnection(DaoGeneset.class);
-            pstmt = con.prepareStatement("DELETE FROM genetic_entity WHERE entity_type = 'geneset'");
+            pstmt = con.prepareStatement("DELETE FROM genetic_entity WHERE entity_type = ?");
+            pstmt.setString(1, EntityType.GENESET.name());
             pstmt.executeUpdate();
         } catch (SQLException e) {
             throw new DaoException(e);
@@ -322,44 +325,23 @@ public class DaoGeneset {
     }   
     
     /**
-     * Deletes Geneset data such as GSVA Scores and Pvalues by genetic entity id
-     * @param id
+     * Deletes the gene set profiles (GSVA scores and p-values) of all studies with their data.
+     * ClickHouse does not cascade deletes, so every table that refers to a profile is listed here.
      * @throws DaoException 
      */
     private static void deleteGenesetGeneticProfiles() throws DaoException {
         Connection connection = null;
-        PreparedStatement preparedStatement = null;
-        ResultSet resultSet = null;
         try {
-        	connection = JdbcUtil.getDbConnection(DaoGeneset.class);
-        	
-        	// Prepare statement
-        	preparedStatement = connection.prepareStatement("DELETE FROM genetic_profile WHERE genetic_alteration_type = 'geneset_score'");
-
-            // Execute statement
-            preparedStatement.executeUpdate();
-        } 
-        catch (SQLException e) {
-            throw new DaoException(e);
-        } 
-        finally {
-            JdbcUtil.closeAll(DaoGeneset.class, connection, preparedStatement, resultSet);
-        }
-    }
-    
-    /**
-     * Deletes genetic_profile_link records which are pointing to a profile of type to GENESET_SCORE
-     * @throws DaoException 
-     */
-	private static void deleteGenesetGeneticProfileLinks() throws DaoException {
-		Connection connection = null;
-        try {
-        	connection = JdbcUtil.getDbConnection(DaoGeneset.class);
+            connection = JdbcUtil.getDbConnection(DaoGeneset.class);
             List<Integer> genesetProfiles = collectGenesetProfileIds(connection);
             if (genesetProfiles.isEmpty()) {
                 return;
             }
             ClickHouseBulkDeleter.getBulkDeleter("genetic_profile_link", "referred_genetic_profile_id").addIds(genesetProfiles);
+            ClickHouseBulkDeleter.getBulkDeleter("genetic_alteration", "genetic_profile_id").addIds(genesetProfiles);
+            ClickHouseBulkDeleter.getBulkDeleter("genetic_profile_samples", "genetic_profile_id").addIds(genesetProfiles);
+            ClickHouseBulkDeleter.getBulkDeleter("sample_profile", "genetic_profile_id").addIds(genesetProfiles);
+            ClickHouseBulkDeleter.getBulkDeleter("genetic_profile", "genetic_profile_id").addIds(genesetProfiles);
             ClickHouseBulkDeleter.flushAll();
         }
         catch (SQLException e) {
@@ -368,7 +350,7 @@ public class DaoGeneset {
         finally {
             JdbcUtil.closeAll(DaoGeneset.class, connection, null, null);
         }
-	}
+    }
 
     private static List<Integer> collectGenesetProfileIds(Connection connection) throws SQLException {
         List<Integer> ids = new ArrayList<>();
@@ -376,7 +358,8 @@ public class DaoGeneset {
         ResultSet rs = null;
         try {
             preparedStatement = connection.prepareStatement(
-                "SELECT genetic_profile_id FROM genetic_profile WHERE genetic_alteration_type = 'GENESET_SCORE'");
+                "SELECT genetic_profile_id FROM genetic_profile WHERE genetic_alteration_type = ?");
+            preparedStatement.setString(1, GeneticAlterationType.GENESET_SCORE.name());
             rs = preparedStatement.executeQuery();
             while (rs.next()) {
                 ids.add(rs.getInt(1));
@@ -388,7 +371,7 @@ public class DaoGeneset {
     }
 
     /**
-     * Deletes all records from 'geneset' table in database and records in related tables.
+     * Deletes all records from the 'geneset' and 'geneset_gene' tables in database.
      * @throws DaoException 
      */
     private static void deleteAllGenesetRecords() throws DaoException {
@@ -398,6 +381,9 @@ public class DaoGeneset {
         try {
             con = JdbcUtil.getDbConnection(DaoGeneset.class);
 
+            pstmt = con.prepareStatement("TRUNCATE TABLE geneset_gene");
+            pstmt.executeUpdate();
+            pstmt.close();
             pstmt = con.prepareStatement("TRUNCATE TABLE geneset");
             pstmt.executeUpdate();
         }
@@ -415,7 +401,6 @@ public class DaoGeneset {
      */
     public static void deleteAllRecords() throws DaoException {
     	deleteAllGenesetRecords();
-    	deleteGenesetGeneticProfileLinks();
     	deleteGenesetGeneticProfiles();
     	deleteGenesetGeneticEntityRecords();
     	DaoGenesetHierarchyNode.deleteAllGenesetHierarchyRecords();
