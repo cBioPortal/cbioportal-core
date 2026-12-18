@@ -3480,6 +3480,9 @@ class TimelineValidator(Validator):
         'EVENT_TYPE']
     REQUIRE_COLUMN_ORDER = True
     ALLOW_BLANKS = True
+    # a sample may only appear once per timeline track, e.g. in the
+    # Sample Acquisition and Sequencing tracks
+    UNIQUE_COLUMNS = ['SAMPLE_ID']
 
     def checkLine(self, data):
         super(TimelineValidator, self).checkLine(data)
