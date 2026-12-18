@@ -589,6 +589,21 @@ class TimelineValuesDataValidationTest(DataFileTestCase):
             self.assertEqual("ERROR", error.levelname)
             self.assertIn("Invalid START_DATE", error.getMessage())
 
+    def test_duplicate_sample_id_TimelineValidator(self):
+        """timeline validator rejects duplicate SAMPLE_ID values within
+           a timeline track.
+        """
+
+        # set level according to this test case:
+        self.logger.setLevel(logging.ERROR)
+        record_list = self.validate('data_timeline_duplicate_sample_id.txt',
+                                     validateData.TimelineValidator)
+        self.assertEqual(1, len(record_list))
+        record = record_list[0]
+        self.assertEqual(logging.ERROR, record.levelno)
+        self.assertIn('S1', record.getMessage())
+        self.assertIn('is not unique', record.getMessage())
+
         
 # TODO: make tests in this testcase check the number of properly defined types
 class CancerTypeFileValidationTestCase(DataFileTestCase):
